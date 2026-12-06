@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+FROM debian:bookworm-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils cmake make gcc g++ libc6-dev && rm -rf /var/lib/apt/lists/*
+ARG BLENDER_VERSION=4.5.9
+ARG ESPEAK_VERSION=1.52.0
+WORKDIR /tmp/engines
+RUN curl -fsSLO "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
+ && curl -fsSL "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}.sha256" | grep "blender-${BLENDER_VERSION}-linux-x64.tar.xz$" > SHA256SUM \
+ && sha256sum --check SHA256SUM \
+ && mkdir /blender && tar -xf "blender-${BLENDER_VERSION}-linux-x64.tar.xz" -C /blender --strip-components=1
+RUN curl -fsSL "https://codeload.github.com/espeak-ng/espeak-ng/tar.gz/refs/tags/${ESPEAK_VERSION}" -o voice.tar.gz \
+ && tar -xzf voice.tar.gz \
+ && cmake -S "espeak-ng-${ESPEAK_VERSION}" -B build -DCMAKE_BUILD_TYPE=Release -DUSE_ASYNC=OFF -DUSE_AUDIO=OFF -DUSE_MBROLA=OFF -DCMAKE_INSTALL_PREFIX=/opt/espeak \
+ && cmake --build build -j 2 && cmake --install build
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pil fonts-dejavu-core libraqm0 libgl1 libx11-6 libxext6 libxi6 libxrender1 libxxf86vm1 libxfixes3 libsm6 libglu1-mesa libgomp1 libstdc++6 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /blender /opt/blender
+COPY --from=build /opt/espeak /opt/espeak
+WORKDIR /render
+COPY renderer/ .
+ENV BLENDER_BIN=/opt/blender/blender ESPEAK_BIN=/opt/espeak/bin/espeak-ng ESPEAK_DATA_PATH=/opt/espeak/share SPOOL_DIR=/spool PYTHONDONTWRITEBYTECODE=1
+RUN /opt/blender/blender --version && python3 -c "from PIL import features; assert features.check_feature('raqm')" && /opt/espeak/bin/espeak-ng --voices
+USER 1001:1000
+CMD ["python3","-u","worker.py"]

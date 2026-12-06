@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Use after compose.yaml and compose.pilot.yaml for an approved Simafri VPS.
+services:
+  web:
+    environment:
+      AI_ORIGIN: ""
+      AI_MODEL: ${CLOUDFLARE_AI_MODEL:-@cf/qwen/qwen3.8-27b}
+      AI_CLOUDFLARE_ACCOUNT_ID: ${AI_CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare Free account ID}
+      AI_CLOUDFLARE_TOKEN: ${AI_CLOUDFLARE_TOKEN:?Set a scoped Workers AI token on the host only}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:?Set the monitored project contact address}

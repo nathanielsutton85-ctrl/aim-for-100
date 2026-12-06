@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends blender espeak-ng python3 python3-pil fonts-dejavu-core libraqm0 \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /render
+COPY renderer/ .
+ENV BLENDER_BIN=/usr/bin/blender ESPEAK_BIN=/usr/bin/espeak-ng SPOOL_DIR=/spool PYTHONDONTWRITEBYTECODE=1
+RUN blender --version \
+ && python3 -c "from PIL import features; assert features.check_feature('raqm')" \
+ && espeak-ng --voices | awk '$2=="ar"{ar=1} $2=="he"{he=1} $2=="en-us"||$2=="en"{en=1} $2=="fr-fr"||$2=="fr"{fr=1} END{exit !(ar&&he&&en&&fr)}'
+USER 1001:1000
+CMD ["python3","-u","worker.py"]

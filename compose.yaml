@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT
+name: aim100
+services:
+  permissions:
+    image: busybox:1.37
+    network_mode: none
+    volumes:
+      - private:/private
+      - spool:/spool
+    command: ["sh","-ec","mkdir -p /private/media /spool/inbox /spool/outbox && chown 1000:1000 /private /private/media && chmod 700 /private /private/media && chown 1000:1000 /spool /spool/inbox /spool/outbox && chmod 2770 /spool /spool/inbox /spool/outbox"]
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:3100:3100"
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3100}
+      DEMO_ENABLED: ${DEMO_ENABLED:-0}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      MEDIA_SECRET: ${MEDIA_SECRET:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      AI_ORIGIN: ${AI_ORIGIN:-}
+      AI_MODEL: ${AI_MODEL:-}
+    volumes:
+      - private:/private
+      - spool:/spool
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 600m
+    pids_limit: 80
+    init: true
+    restart: unless-stopped
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    network_mode: none
+    volumes:
+      - spool:/spool
+    tmpfs:
+      - /tmp:size=1200m,mode=1777
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2700m
+    cpus: 2
+    pids_limit: 120
+    init: true
+    restart: unless-stopped
+volumes:
+  private:
+  spool:

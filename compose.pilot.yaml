@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# Use with compose.yaml for a one-teacher HTTPS pilot.
+services:
+  web:
+    environment:
+      PUBLIC_ORIGIN: https://${PILOT_DOMAIN:?Set PILOT_DOMAIN to the public DNS hostname}
+      PILOT_TEACHER_EMAIL: ${PILOT_TEACHER_EMAIL:?Set the one invited teacher email}
+      PILOT_END_DATE: ${PILOT_END_DATE:?Set a UTC end date within 31 days}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:?Set a private invitation code}
+      MEDIA_SECRET: ${MEDIA_SECRET:?Set a private media secret}
+      DEMO_ENABLED: 0
+      STRIPE_SECRET_KEY: ""
+      STRIPE_WEBHOOK_SECRET: ""
+      TRUST_PROXY: 1
+  worker:
+    build:
+      dockerfile: Dockerfile.worker.arm64
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      PILOT_DOMAIN: ${PILOT_DOMAIN:?Set PILOT_DOMAIN to the public DNS hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.pilot:/etc/caddy/Caddyfile:ro
+      - pilot_tls:/data
+      - pilot_proxy_config:/config
+    restart: unless-stopped
+volumes:
+  pilot_tls:
+  pilot_proxy_config:

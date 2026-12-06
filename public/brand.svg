@@ -1,0 +1,9 @@
+<!-- Copyright 2026 Aim for 100 contributors. Brand artwork. See BRAND.md. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Aim for 100</title>
+  <rect x="1" y="1" width="126" height="126" rx="25" fill="#5736c1"/>
+  <path d="M93 47a33 33 0 1 0 1 32" fill="none" stroke="#e5dbff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M82 42l13 6 5-14" fill="none" stroke="#e5dbff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M55 49c-2-1-4 0-4 3v25c0 3 2 4 4 3l23-13c2-1 2-4 0-5z" fill="#ffcf6b"/>
+  <circle cx="97" cy="72" r="5" fill="#80e2ba"/>
+</svg>

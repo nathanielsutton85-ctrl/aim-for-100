@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Optional nonprofit student-hosting pilot. Keep the account in the Free tier.
+services:
+  web:
+    ports: !override
+      - "0.0.0.0:3100:3100"
+    environment:
+      PUBLIC_ORIGIN: https://${PILOT_DOMAIN:?Set the Nest HTTPS hostname}
+      PILOT_TEACHER_EMAIL: ${PILOT_TEACHER_EMAIL:?Set the invited tester email}
+      PILOT_END_DATE: ${PILOT_END_DATE:?Set a UTC date within 31 days}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:?Set a private invitation code}
+      MEDIA_SECRET: ${MEDIA_SECRET:?Set a private media secret}
+      DEMO_ENABLED: "0"
+      STRIPE_SECRET_KEY: ""
+      STRIPE_WEBHOOK_SECRET: ""
+      AI_ORIGIN: ""
+      AI_MODEL: "${NEST_AI_MODEL:-@cf/qwen/qwen3.8-27b}"
+      AI_CLOUDFLARE_ACCOUNT_ID: ${AI_CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}
+      AI_CLOUDFLARE_TOKEN: ${AI_CLOUDFLARE_TOKEN:?Set a scoped Workers AI token on the host only}
+    mem_limit: 256m
+  worker:
+    build:
+      dockerfile: Dockerfile.worker.arm64
+    mem_limit: 1300m
+    cpus: 1.5
+    tmpfs: !override
+      - /tmp:size=256m,mode=1777
