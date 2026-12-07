@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 const rows={
+ loadingStudio:['Loading Teacher Studio…','סביבת ההוראה נטענת…','Chargement du studio enseignant…','جارٍ تحميل استوديو المعلّم…'],
+ requestTimeout:['The request took too long. Try again.','הבקשה נמשכה זמן רב מדי. נסו שוב.','La demande a pris trop de temps. Réessayez.','استغرق الطلب وقتًا أطول من المتوقع. حاول مجددًا.'],
+ connectionError:['Check your connection and try again.','בדקו את החיבור ונסו שוב.','Vérifiez votre connexion et réessayez.','تحقق من اتصالك وحاول مجددًا.'],
+ copyManually:['The link is selected. Copy it using your browser or keyboard.','הקישור מסומן. העתיקו אותו דרך הדפדפן או המקלדת.','Le lien est sélectionné. Copiez-le avec votre navigateur ou votre clavier.','تم تحديد الرابط. انسخه باستخدام المتصفح أو لوحة المفاتيح.'],
+ existingAccount:['Already have an account?','כבר יש לכם חשבון?','Vous avez déjà un compte ?','لديك حساب بالفعل؟'],
+ newTeacher:['New to Aim for 100?','חדשים ב־Aim for 100?','Vous découvrez Aim for 100 ?','هل هذه أول زيارة لك إلى Aim for 100؟'],
  studio:['Teacher Studio','סביבת הוראה','Studio enseignant','استوديو المعلّم'],
  create:['Create video','יצירת סרטון','Créer une vidéo','إنشاء فيديو'],
  library:['My library','הספרייה שלי','Ma bibliothèque','مكتبتي'],
@@ -151,3 +157,4 @@ const rows={
 export const order=['en','he','fr','ar'];
 export const rtl=lang=>lang==='he'||lang==='ar';
 export function translate(lang,key){return rows[key]?.[order.indexOf(lang)]||rows[key]?.[0]||rows.internal[order.indexOf(lang)]||rows.internal[0];}
+
