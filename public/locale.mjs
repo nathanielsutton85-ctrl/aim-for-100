@@ -1,5 +1,34 @@
 // SPDX-License-Identifier: MIT
 const rows={
+ firstLesson:["Make your first lesson","הכינו את השיעור הראשון שלכם","Créez votre première leçon","أنشئ درسك الأول"],
+ firstLessonHelp:["Start with a sample lesson, review the storyboard, then make your video.","התחילו בשיעור לדוגמה, בדקו את לוח הסצנות ואז צרו סרטון.","Partez d’une leçon exemple, vérifiez le storyboard, puis créez votre vidéo.","ابدأ بدرس نموذجي، ثم راجع لوحة المشاهد وأنشئ الفيديو."],
+ startGuide:["Start guided lesson","התחלת שיעור מודרך","Lancer la leçon guidée","ابدأ الدرس الموجّه"],
+ skipGuide:["Skip guide","דילוג על ההדרכה","Passer le guide","تخطّي الدليل"],
+ guideDraft:["Review the notes, then generate your storyboard.","עברו על ההערות ואז הפיקו את לוח הסצנות.","Relisez les notes, puis créez le storyboard.","راجع الملاحظات ثم أنشئ لوحة المشاهد."],
+ guideRender:["Review each scene, confirm it’s ready, then create your video.","בדקו כל סצנה, אשרו שהיא מוכנה ואז צרו את הסרטון.","Vérifiez chaque scène, confirmez, puis créez votre vidéo.","راجع كل مشهد وأكّد جاهزيته، ثم أنشئ الفيديو."],
+ groupVideos:["Group videos","קיבוץ סרטונים","Regrouper les vidéos","تجميع الفيديوهات"],
+ noGrouping:["No grouping","ללא קיבוץ","Sans regroupement","بدون تجميع"],
+ groupGrade:["By grade","לפי כיתה","Par niveau","حسب الصف"],
+ unknownGrade:["Grade unspecified","כיתה לא צוינה","Niveau non renseigné","الصف غير محدد"],
+ renderReady:["Your video is ready.","הסרטון שלכם מוכן.","Votre vidéo est prête.","الفيديو جاهز."],
+
+ libraryStatus:['Filter by video status','סינון לפי סטטוס הסרטון','Filtrer par état de la vidéo','التصفية حسب حالة الفيديو'],
+ allVideos:['All videos','כל הסרטונים','Toutes les vidéos','كل الفيديوهات'],
+ workingVideos:['In progress','בתהליך','En cours','قيد التنفيذ'],
+ attentionVideos:['Needs attention','דורשים טיפול','À vérifier','تحتاج إلى مراجعة'],
+ filteredEmpty:['No videos match this filter.','אין סרטונים שתואמים לסינון.','Aucune vidéo ne correspond à ce filtre.','لا توجد فيديوهات تطابق هذا الفلتر.'],
+ monthlyPrice:['per month','לחודש','par mois','شهريًا'],
+ monthlyVideos:['Videos included each month','סרטונים כלולים בכל חודש','Vidéos incluses chaque mois','الفيديوهات المشمولة كل شهر'],
+
+ skipContent:['Skip to content','דילוג לתוכן','Aller au contenu','انتقل إلى المحتوى'],
+ noteLength:['Characters used','תווים בשימוש','Caractères saisis','عدد المحارف المستخدمة'],
+
+ loadingStudio:['Loading Teacher Studio…','סביבת ההוראה נטענת…','Chargement du studio enseignant…','جارٍ تحميل استوديو المعلّم…'],
+ requestTimeout:['The request took too long. Try again.','הבקשה נמשכה זמן רב מדי. נסו שוב.','La demande a pris trop de temps. Réessayez.','استغرق الطلب وقتًا أطول من المتوقع. حاول مجددًا.'],
+ connectionError:['Check your connection and try again.','בדקו את החיבור ונסו שוב.','Vérifiez votre connexion et réessayez.','تحقق من اتصالك وحاول مجددًا.'],
+ copyManually:['The link is selected. Copy it using your browser or keyboard.','הקישור מסומן. העתיקו אותו דרך הדפדפן או המקלדת.','Le lien est sélectionné. Copiez-le avec votre navigateur ou votre clavier.','تم تحديد الرابط. انسخه باستخدام المتصفح أو لوحة المفاتيح.'],
+ existingAccount:['Already have an account?','כבר יש לכם חשבון?','Vous avez déjà un compte ?','لديك حساب بالفعل؟'],
+ newTeacher:['New to Aim for 100?','חדשים ב־Aim for 100?','Vous découvrez Aim for 100 ?','هل هذه أول زيارة لك إلى Aim for 100؟'],
  studio:['Teacher Studio','סביבת הוראה','Studio enseignant','استوديو المعلّم'],
  create:['Create video','יצירת סרטון','Créer une vidéo','إنشاء فيديو'],
  library:['My library','הספרייה שלי','Ma bibliothèque','مكتبتي'],
@@ -151,3 +180,4 @@ const rows={
 export const order=['en','he','fr','ar'];
 export const rtl=lang=>lang==='he'||lang==='ar';
 export function translate(lang,key){return rows[key]?.[order.indexOf(lang)]||rows[key]?.[0]||rows.internal[order.indexOf(lang)]||rows.internal[0];}
+
