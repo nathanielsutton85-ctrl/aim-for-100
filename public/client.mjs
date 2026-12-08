@@ -16,7 +16,7 @@ const icons={brand:'M4 7l8-4 8 4v5c0 4-3 7-8 9-5-2-8-5-8-9zm5 5 2 2 4-5',create:
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const state={lang:order.includes(savedLang)?savedLang:'en',
   page:new URLSearchParams(location.search).get('page')==='billing'?'billing':'create',
-  user:null,config:null,project:null,request:null,promptRequest:null,jobs:[],bill:null,stage:'lesson',
+  user:null,config:null,project:null,request:null,promptRequest:null,jobs:[],libraryFilter:'all',bill:null,stage:'lesson',
   form:{topic:'',notes:'',grade:'8',objectives:'',mode:'aes1'},showRegister:false,authEmail:'',player:null,link:null,notice:null};
 state.form.lang=state.lang;
 const t=(key)=>translate(state.lang,key);
@@ -108,9 +108,21 @@ function create(){
 function videoPane(item){
   return '<section class="card playback"><h2 '+attr(item.lang)+'>'+esc(item.title)+'</h2><video controls playsinline preload="metadata" src="'+esc(item.video)+'"><track kind="captions" src="'+esc(item.captions)+'" srclang="'+esc(item.lang)+'" label="'+esc(state.config.languages[item.lang])+'"></video><div class="actions"><a class="button soft" href="'+esc(item.video)+'&amp;download=1">'+t('download')+'</a><a class="button plain" href="'+esc(item.captions)+'&amp;download=1">'+t('captions')+'</a></div></section>';
 }
+const libraryFilters={
+  all:{label:'allVideos',matches:()=>true},
+  working:{label:'workingVideos',matches:active},
+  ready:{label:'ready',matches:job=>job.status==='ready'},
+  attention:{label:'attentionVideos',matches:job=>['failed','cancelled'].includes(job.status)}
+};
+function libraryFilterBar(){
+  return '<div class="library-filters" role="group" aria-label="'+esc(t('libraryStatus'))+'">'+
+    Object.entries(libraryFilters).map(([id,{label}])=>'<button type="button" class="button plain" data-action="libraryFilter" data-id="'+id+
+      '" aria-controls="jobs" aria-pressed="'+(state.libraryFilter===id)+'">'+t(label)+'</button>').join('')+'</div>';
+}
 function jobList(){
-  if(!state.jobs.length)return '<div class="card empty">'+icon('library')+'<p>'+t('empty')+'</p></div>';
-  return state.jobs.map(j=>'<article class="card job"><div class="job-thumb">'+icon('play')+'</div><div class="job-info"><h2 '+attr(j.project.lang)+'>'+esc(j.project.title)+'</h2><p><bdi>'+esc(state.config.modes.find(m=>m.id===j.project.mode)?.name)+'</bdi> · '+date(j.created)+' · '+t(j.shared?'shared':'private')+'</p>'+
+  const jobs=state.jobs.filter(libraryFilters[state.libraryFilter].matches);
+  if(!jobs.length)return '<div class="card empty">'+icon('library')+'<p>'+t(state.jobs.length?'filteredEmpty':'empty')+'</p></div>';
+  return jobs.map(j=>'<article class="card job"><div class="job-thumb">'+icon('play')+'</div><div class="job-info"><h2 '+attr(j.project.lang)+'>'+esc(j.project.title)+'</h2><p><bdi>'+esc(state.config.modes.find(m=>m.id===j.project.mode)?.name)+'</bdi> · '+date(j.created)+' · '+t(j.shared?'shared':'private')+'</p>'+
     '<div class="status '+j.status+'">'+t(j.status)+'</div>'+(j.error?'<p class="warning" role="status">'+t(j.error)+'</p>':'')+'</div><div class="job-actions">'+
     (j.status==='ready'?button('watch','watch',j.id,'button primary','play')+button('openDraft','openDraft',j.id,'button plain')+
       (j.shared?button('revoke','revoke',j.id,'button plain'):'')+button('share','share',j.id,'button soft'):
@@ -121,7 +133,7 @@ function libraryRenderHint(){return t('next');}
 function library(){
   frame('<div class="page-entry">'+heading('library')+button('create','page','create','button primary','create')+'</div><p id="library-hint" class="subtle library-hint">'+(state.jobs.some(active)?libraryRenderHint():'')+'</p>'+
     (state.link?'<div class="card share"><label class="field"><span>'+t('shared')+'</span><input id="share-url" readonly value="'+esc(state.link)+'" dir="ltr"></label>'+button('copy','copy','','button soft')+'</div>':'')+
-    (state.player?videoPane(state.player):'')+'<div id="jobs" class="job-list" aria-live="polite">'+jobList()+'</div>');
+    (state.player?videoPane(state.player):'')+libraryFilterBar()+'<div id="jobs" class="job-list" aria-live="polite">'+jobList()+'</div>');
 }
 function billing(){
   const b=state.bill;
@@ -130,7 +142,7 @@ function billing(){
     '<p><strong>'+t('status')+'</strong> · '+(b?.sub?(b.active?t('active'):t(b.sub.status))+' '+bdi(b.sub.plan||''):t('noSub'))+'</p>'+
     (b?.sub?.ends?'<p>'+t('periodEnd')+' · '+date(b.sub.ends)+'</p>':'')+
     (b?.sub?.cancel?'<p>'+t('ends')+'</p>':b?.sub?.stripe_id&&!['canceled','incomplete_expired'].includes(b.sub.status)?button('cancelPlan','cancelPlan','','button soft'):'')+'</div>'+
-    '<div class="plans">'+Object.values(state.config.plans).map(p=>'<section class="card plan"><h2>'+bdi(p.name)+'</h2><strong class="price">'+bdi(cash(p.cents))+'</strong><dl>'+
+    '<div class="plans">'+Object.values(state.config.plans).map(p=>'<section class="card plan"><h2>'+bdi(p.name)+'</h2><p class="plan-price"><strong class="price">'+bdi(cash(p.cents))+'</strong><span class="subtle">'+t('monthlyPrice')+'</span></p><p class="subtle plan-allowance">'+t('monthlyVideos')+'</p><dl>'+
       state.config.modes.map(mode=>'<div><dt><bdi>'+mode.name+'</bdi></dt><dd>'+fmt(p.quotas[mode.id])+(b?.active&&b.sub.plan===p.name&&b.used[mode.id]?' <small>(' +fmt(p.quotas[mode.id]-b.used[mode.id])+' / '+fmt(p.quotas[mode.id])+')</small>':'')+'</dd></div>').join('')+'</dl>'+
       (state.config.billing?button('checkout','checkout',p.name,'button primary'):'')+'</section>').join('')+'</div>'+
     '<section class="card bill"><h2>'+t('history')+'</h2>'+(b?.invoices?.length?'<ul class="invoices">'+b.invoices.map(i=>'<li>'+date(i.stamp)+' · '+bdi(cash(i.cents))+' · '+t(i.status)+'</li>').join('')+'</ul>':'<p>'+t('noInvoices')+'</p>')+'</section>');
@@ -209,11 +221,19 @@ function recordJob(row){
 }
 async function showQueued(row){
   recordJob(row);
+  state.libraryFilter='all';
   state.stage='lesson';
   await go('library',true,false);
   log('sent','success');
 }
 const actions={
+  libraryFilter:(id)=>{
+    if(!Object.hasOwn(libraryFilters,id)||state.libraryFilter===id)return;
+    state.libraryFilter=id;
+    for(const control of document.querySelectorAll('.library-filters button'))
+      control.setAttribute('aria-pressed',String(control.dataset.id===id));
+    $('#jobs').innerHTML=jobList();
+  },
   page:(page)=>go(page),register:()=>{state.showRegister=!state.showRegister;state.notice=null;paint();focus('#auth-form [name="email"]');},
   demo:async()=>{await api('/demo','POST',{}); state.user=await api('/me');await go(state.page);},
   sample:()=>{Object.assign(state.form,state.config.samples[state.form.lang]);state.promptRequest=null;paint();focus('[name="notes"]');},

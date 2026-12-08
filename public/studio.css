@@ -347,3 +347,9 @@ footer{border-color:var(--line)}
   .button:active:not(:disabled){transform:none}
 }
 
+
+.library-filters{display:flex;flex-wrap:wrap;gap:.5rem;margin-block:1rem}
+.library-filters .button[aria-pressed="true"]{background:var(--ink,#212128);color:#fff;border-color:transparent}
+.plan-price{display:grid;gap:.125rem;margin-block:.25rem .75rem}
+.plan-price .price{margin:0}
+.plan-allowance{font-size:.875rem;font-weight:600;margin-block:0 .5rem}

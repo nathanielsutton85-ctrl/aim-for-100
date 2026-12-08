@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: MIT
 const rows={
+ libraryStatus:['Filter by video status','סינון לפי סטטוס הסרטון','Filtrer par état de la vidéo','التصفية حسب حالة الفيديو'],
+ allVideos:['All videos','כל הסרטונים','Toutes les vidéos','كل الفيديوهات'],
+ workingVideos:['In progress','בתהליך','En cours','قيد التنفيذ'],
+ attentionVideos:['Needs attention','דורשים טיפול','À vérifier','تحتاج إلى مراجعة'],
+ filteredEmpty:['No videos match this filter.','אין סרטונים שתואמים לסינון.','Aucune vidéo ne correspond à ce filtre.','لا توجد فيديوهات تطابق هذا الفلتر.'],
+ monthlyPrice:['per month','לחודש','par mois','شهريًا'],
+ monthlyVideos:['Videos included each month','סרטונים כלולים בכל חודש','Vidéos incluses chaque mois','الفيديوهات المشمولة كل شهر'],
+
  skipContent:['Skip to content','דילוג לתוכן','Aller au contenu','انتقل إلى المحتوى'],
  noteLength:['Characters used','תווים בשימוש','Caractères saisis','عدد المحارف المستخدمة'],
 
