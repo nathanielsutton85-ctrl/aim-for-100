@@ -52,8 +52,8 @@ const foot=()=>'<footer><span>Aim for 100</span>'+[['terms','termsLink'],['priva
 const notice=()=>'<div id="notice" role="status" aria-atomic="true"></div>';
 function frame(content){
   const pages=state.config.noncommercial?['create','library','settings']:['create','library','billing','settings'];
-  app.innerHTML='<div class="workspace"><aside>'+brand()+'<nav aria-label="'+t('studio')+'">'+pages.map(page=>
-    '<button class="nav '+(page===state.page?'selected':'')+'" '+(page===state.page?'aria-current="page"':'')+' data-action="page" data-id="'+page+'">'+icon(page)+'<span>'+t(page)+'</span></button>').join('')+'</nav><div class="aside-bottom">'+icon('lock')+'<span>'+t('private')+'</span></div></aside><main><header class="top"><div class="crumb">'+t(state.page)+'</div>'+language()+'</header><div class="content">'+notice()+content+foot()+'</div></main></div>';
+  app.innerHTML='<a class="skip-link" href="#main-content">'+t('skipContent')+'</a><div class="workspace"><aside>'+brand()+'<nav aria-label="'+t('studio')+'">'+pages.map(page=>
+    '<button class="nav '+(page===state.page?'selected':'')+'" '+(page===state.page?'aria-current="page"':'')+' data-action="page" data-id="'+page+'">'+icon(page)+'<span>'+t(page)+'</span></button>').join('')+'</nav><div class="aside-bottom">'+icon('lock')+'<span>'+t('private')+'</span></div></aside><main id="main-content" tabindex="-1"><header class="top"><div class="crumb">'+t(state.page)+'</div>'+language()+'</header><div class="content">'+notice()+content+foot()+'</div></main></div>';
   updateNotice();
 }
 function heading(title,subtitle=''){
@@ -71,17 +71,21 @@ function auth(){
 function lesson(){
   const f=state.form;
   const modes=state.config.modes;
-  return '<div class="editor-grid"><section class="card lesson"><h2>'+icon('lesson')+t('promptTitle')+'</h2>'+
-    '<label class="field"><span>'+t('prompt')+'</span><textarea required name="notes" maxlength="4800" rows="7" dir="auto" placeholder="'+t('promptExample')+'">'+esc(f.notes)+'</textarea></label>'+
-    '<p class="subtle helper">'+icon('lock')+t('privacy')+'</p>'+
+  return '<div class="editor-grid"><section class="card lesson"><div class="lesson-header"><h2>'+icon('lesson')+t('promptTitle')+'</h2>'+button('loadSample','sample','','button plain','spark')+'</div>'+
+    '<label class="field"><span>'+t('prompt')+'</span><textarea required name="notes" maxlength="4800" rows="7" dir="auto" aria-describedby="lesson-privacy" placeholder="'+esc(t('promptExample'))+'">'+esc(f.notes)+'</textarea></label>'+
+    '<div class="lesson-note"><p id="lesson-privacy" class="subtle helper">'+icon('lock')+t('privacy')+'</p><output id="note-length" class="character-count" aria-label="'+esc(t('noteLength'))+'">'+fmt(f.notes.length)+' / '+fmt(4800)+'</output></div>'+
     '<div class="two">'+field('grade',dropdown('grade',Object.fromEntries(Array.from({length:12},(_,i)=>[String(i+1),fmt(i+1)])),f.grade))+
     field('language',dropdown('lang',state.config.languages,f.lang))+'</div>'+
-    '</section><div class="side"><section class="card mode"><h2>'+icon('clock')+t('mode')+'</h2><p class="subtle">'+t('modeHelp')+'</p><fieldset aria-label="'+t('mode')+'">'+modes.map(mode=>'<label class="mode-row"><input type="radio" name="mode" value="'+mode.id+'" '+(mode.id===f.mode?'checked':'')+'><bdi>'+mode.name+'</bdi><span>'+t('upTo')+' '+new Intl.NumberFormat(state.lang,{style:'unit',unit:mode.seconds>=60?'minute':'second',unitDisplay:'short'}).format(mode.seconds>=60?mode.seconds/60:mode.seconds)+'</span></label>').join('')+'</fieldset></section>'+
-    '<section class="sample"><div class="sample-head"><h2>'+t('sample')+'</h2></div><p>'+t('sampleHelp')+'</p>'+button('loadSample','sample','','button soft','arrow')+'</section></div></div>'+
-    '<div class="toolbar"><span class="subtle">'+t(state.config.ai?'promptCredit':'promptOffline')+'</span><div class="actions"><button class="button soft" type="submit" data-intent="draft">'+t('draft')+'</button><button class="button primary" type="submit" data-intent="video"'+(!state.config.ai&&!state.config.previewQueue?' disabled':'')+'>'+t('promptVideo')+icon('arrow')+'</button></div></div>';
+    '</section><div class="side"><section class="card mode"><h2>'+icon('clock')+t('mode')+'</h2><p class="subtle">'+t('modeHelp')+'</p><fieldset aria-label="'+t('mode')+'">'+modes.map(mode=>'<label class="mode-row"><input type="radio" name="mode" value="'+mode.id+'" '+(mode.id===f.mode?'checked':'')+'><bdi>'+mode.name+'</bdi><span>'+t('upTo')+' '+new Intl.NumberFormat(state.lang,{style:'unit',unit:mode.seconds>=60?'minute':'second',unitDisplay:'short'}).format(mode.seconds>=60?mode.seconds/60:mode.seconds)+'</span></label>').join('')+'</fieldset></section></div></div>'+
+    '<div class="toolbar"><span class="subtle">'+t(state.config.ai?'promptCredit':'promptOffline')+'</span><div class="actions"><button class="button soft" type="submit" data-intent="draft">'+t('draft')+'</button><button class="button primary" type="submit" data-intent="video"'+(!state.config.ai&&!state.config.previewQueue?' disabled':'')+'>'+icon('play')+t('promptVideo')+'</button></div></div>';
 }
 function steps(){
-  return '<ol class="steps">'+['lesson','storyboard','render'].map((key,i)=>'<li class="'+(state.stage===key?'current':'')+'" '+(state.stage===key?'aria-current="step"':'')+'><span>'+fmt(i+1)+'</span>'+t(key)+'</li>').join('')+'</ol>';
+  const stages=['lesson','storyboard','render'];
+  const current=stages.indexOf(state.stage);
+  return '<ol class="steps">'+stages.map((key,i)=>{
+    const marker=i<current?icon('check'):fmt(i+1);
+    return '<li class="'+(i===current?'current':i<current?'completed':'')+'" '+(i===current?'aria-current="step"':'')+'><span aria-hidden="true">'+marker+'</span>'+t(key)+'</li>';
+  }).join('')+'</ol>';
 }
 function storyboard(){
   const p=state.project;
@@ -105,7 +109,7 @@ function videoPane(item){
   return '<section class="card playback"><h2 '+attr(item.lang)+'>'+esc(item.title)+'</h2><video controls playsinline preload="metadata" src="'+esc(item.video)+'"><track kind="captions" src="'+esc(item.captions)+'" srclang="'+esc(item.lang)+'" label="'+esc(state.config.languages[item.lang])+'"></video><div class="actions"><a class="button soft" href="'+esc(item.video)+'&amp;download=1">'+t('download')+'</a><a class="button plain" href="'+esc(item.captions)+'&amp;download=1">'+t('captions')+'</a></div></section>';
 }
 function jobList(){
-  if(!state.jobs.length)return '<div class="card empty">'+icon('library')+'<p>'+t('empty')+'</p>'+button('create','page','create','button primary','create')+'</div>';
+  if(!state.jobs.length)return '<div class="card empty">'+icon('library')+'<p>'+t('empty')+'</p></div>';
   return state.jobs.map(j=>'<article class="card job"><div class="job-thumb">'+icon('play')+'</div><div class="job-info"><h2 '+attr(j.project.lang)+'>'+esc(j.project.title)+'</h2><p><bdi>'+esc(state.config.modes.find(m=>m.id===j.project.mode)?.name)+'</bdi> · '+date(j.created)+' · '+t(j.shared?'shared':'private')+'</p>'+
     '<div class="status '+j.status+'">'+t(j.status)+'</div>'+(j.error?'<p class="warning" role="status">'+t(j.error)+'</p>':'')+'</div><div class="job-actions">'+
     (j.status==='ready'?button('watch','watch',j.id,'button primary','play')+button('openDraft','openDraft',j.id,'button plain')+
@@ -113,8 +117,9 @@ function jobList(){
       active(j)?button('openDraft','openDraft',j.id,'button soft')+button('cancel','cancel',j.id,'button plain'):
       button('retry','retry',j.id,'button soft')+button('openDraft','openDraft',j.id,'button plain'))+'</div></article>').join('');
 }
+function libraryRenderHint(){return t('next');}
 function library(){
-  frame(heading('library')+'<p class="subtle">'+t('next')+'</p>'+
+  frame('<div class="page-entry">'+heading('library')+button('create','page','create','button primary','create')+'</div><p id="library-hint" class="subtle library-hint">'+(state.jobs.some(active)?libraryRenderHint():'')+'</p>'+
     (state.link?'<div class="card share"><label class="field"><span>'+t('shared')+'</span><input id="share-url" readonly value="'+esc(state.link)+'" dir="ltr"></label>'+button('copy','copy','','button soft')+'</div>':'')+
     (state.player?videoPane(state.player):'')+'<div id="jobs" class="job-list" aria-live="polite">'+jobList()+'</div>');
 }
@@ -153,7 +158,11 @@ async function refreshJobs(render=true,background=false){
   if(background&&(state.page!=='library'||state.submitting||state.actionPending||$('#jobs')?.contains(document.activeElement)))return;
   if(JSON.stringify(list)===JSON.stringify(state.jobs))return;
   state.jobs=list;
-  if(render&&state.page==='library'&&$('#jobs'))$('#jobs').innerHTML=jobList();
+  if(render&&state.page==='library'&&$('#jobs')){
+    $('#jobs').innerHTML=jobList();
+    const hint=$('#library-hint');
+    if(hint)hint.textContent=state.jobs.some(active)?libraryRenderHint():'';
+  }
 }
 let pollTimer;
 function schedulePoll(delay=3000){
@@ -229,6 +238,11 @@ function busy(button,active){
   button.toggleAttribute('data-busy',active);
 }
 app.addEventListener('click',async event=>{
+  if(event.target.closest('.skip-link')){
+    event.preventDefault();
+    focus('#main-content');
+    return;
+  }
   const trigger=event.target.closest('button[data-action]');
   if(!trigger||state.actionPending||state.submitting)return;
   const {action,id}=trigger.dataset;
@@ -250,7 +264,12 @@ app.addEventListener('input',event=>{
   if(node.closest('#editor')){
     if(state.stage==='lesson'){
       state.form[node.name]=node.value;
-      if(node.name==='notes'){state.form.topic='';state.form.objectives='';}
+      if(node.name==='notes'){
+        state.form.topic='';
+        state.form.objectives='';
+        const count=$('#note-length');
+        if(count)count.textContent=fmt(node.value.length)+' / '+fmt(4800);
+      }
       state.promptRequest=null;
       return;
     }

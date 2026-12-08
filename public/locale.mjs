@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 const rows={
+ skipContent:['Skip to content','דילוג לתוכן','Aller au contenu','انتقل إلى المحتوى'],
+ noteLength:['Characters used','תווים בשימוש','Caractères saisis','عدد المحارف المستخدمة'],
+
  loadingStudio:['Loading Teacher Studio…','סביבת ההוראה נטענת…','Chargement du studio enseignant…','جارٍ تحميل استوديو المعلّم…'],
  requestTimeout:['The request took too long. Try again.','הבקשה נמשכה זמן רב מדי. נסו שוב.','La demande a pris trop de temps. Réessayez.','استغرق الطلب وقتًا أطول من المتوقع. حاول مجددًا.'],
  connectionError:['Check your connection and try again.','בדקו את החיבור ונסו שוב.','Vérifiez votre connexion et réessayez.','تحقق من اتصالك وحاول مجددًا.'],
