@@ -16,7 +16,7 @@ const icons={brand:'M4 7l8-4 8 4v5c0 4-3 7-8 9-5-2-8-5-8-9zm5 5 2 2 4-5',create:
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const state={lang:order.includes(savedLang)?savedLang:'en',
   page:new URLSearchParams(location.search).get('page')==='billing'?'billing':'create',
-  user:null,config:null,project:null,request:null,promptRequest:null,jobs:[],libraryFilter:'all',bill:null,stage:'lesson',
+  user:null,config:null,project:null,request:null,promptRequest:null,jobs:[],libraryFilter:'all',libraryGrouping:'none',guide:'offer',bill:null,stage:'lesson',
   form:{topic:'',notes:'',grade:'8',objectives:'',mode:'aes1'},showRegister:false,authEmail:'',player:null,link:null,notice:null};
 state.form.lang=state.lang;
 const t=(key)=>translate(state.lang,key);
@@ -102,8 +102,27 @@ function storyboard(){
     (p.scenes.length<12?button('add','add','','button soft','create'):'')+
     '<div class="toolbar"><div>'+button('back','back','','button plain')+'</div><div class="finalize"><label><input type="checkbox" name="review" required '+(state.review?'checked':'')+'> '+t('confirm')+'</label><button class="button primary">'+icon('play')+t('render')+'</button></div></div>';
 }
+function guideStorageKey(){
+  return 'aim-guide:'+state.user.email;
+}
+function restoreGuide(){
+  try{return localStorage.getItem(guideStorageKey())==='done'?'off':'offer';}
+  catch{return 'offer';}
+}
+function finishGuide(){
+  state.guide='off';
+  try{localStorage.setItem(guideStorageKey(),'done');}catch{}
+}
+function firstLessonGuide(){
+  if(state.guide==='off'||(state.guide==='offer'&&state.stage!=='lesson'))return '';
+  const offering=state.guide==='offer';
+  return '<section class="card first-lesson"><div><h2>'+t('firstLesson')+'</h2><p>'+
+    t(offering?'firstLessonHelp':state.stage==='lesson'?'guideDraft':'guideRender')+'</p></div><div class="actions">'+
+    (offering?button('startGuide','startGuide','','button soft','spark'):'')+
+    button('skipGuide','skipGuide','','button plain')+'</div></section>';
+}
 function create(){
-  frame(heading('welcome','promise')+steps()+'<form id="editor">'+(state.stage==='lesson'?lesson():storyboard())+'</form>');
+  frame(heading('welcome','promise')+firstLessonGuide()+steps()+'<form id="editor">'+(state.stage==='lesson'?lesson():storyboard())+'</form>');
 }
 function videoPane(item){
   return '<section class="card playback"><h2 '+attr(item.lang)+'>'+esc(item.title)+'</h2><video controls playsinline preload="metadata" src="'+esc(item.video)+'"><track kind="captions" src="'+esc(item.captions)+'" srclang="'+esc(item.lang)+'" label="'+esc(state.config.languages[item.lang])+'"></video><div class="actions"><a class="button soft" href="'+esc(item.video)+'&amp;download=1">'+t('download')+'</a><a class="button plain" href="'+esc(item.captions)+'&amp;download=1">'+t('captions')+'</a></div></section>';
@@ -119,21 +138,39 @@ function libraryFilterBar(){
     Object.entries(libraryFilters).map(([id,{label}])=>'<button type="button" class="button plain" data-action="libraryFilter" data-id="'+id+
       '" aria-controls="jobs" aria-pressed="'+(state.libraryFilter===id)+'">'+t(label)+'</button>').join('')+'</div>';
 }
-function jobList(){
+function libraryTools(){
+  return '<div class="library-tools">'+libraryFilterBar()+field('groupVideos',dropdown('library-grouping',
+    {none:t('noGrouping'),grade:t('groupGrade')},state.libraryGrouping,'aria-controls="jobs"'))+'</div>';
+}
+function jobList(ready=new Set()){
   const jobs=state.jobs.filter(libraryFilters[state.libraryFilter].matches);
   if(!jobs.length)return '<div class="card empty">'+icon('library')+'<p>'+t(state.jobs.length?'filteredEmpty':'empty')+'</p></div>';
-  return jobs.map(j=>'<article class="card job"><div class="job-thumb">'+icon('play')+'</div><div class="job-info"><h2 '+attr(j.project.lang)+'>'+esc(j.project.title)+'</h2><p><bdi>'+esc(state.config.modes.find(m=>m.id===j.project.mode)?.name)+'</bdi> · '+date(j.created)+' · '+t(j.shared?'shared':'private')+'</p>'+
-    '<div class="status '+j.status+'">'+t(j.status)+'</div>'+(j.error?'<p class="warning" role="status">'+t(j.error)+'</p>':'')+'</div><div class="job-actions">'+
+  if(state.libraryGrouping!=='grade')return jobs.map(job=>jobCard(job,ready.has(job.id))).join('');
+  const byGrade=new Map();
+  for(const job of jobs){
+    const grade=Number(job.project.grade);
+    const group=Number.isInteger(grade)&&grade>=1&&grade<=12?grade:13;
+    if(!byGrade.has(group))byGrade.set(group,[]);
+    byGrade.get(group).push(job);
+  }
+  return [...byGrade].sort(([a],[b])=>a-b).map(([grade,group])=>
+    '<section class="job-group" aria-labelledby="grade-group-'+grade+'"><h2 class="job-group-heading" id="grade-group-'+grade+'">'+
+    (grade===13?t('unknownGrade'):t('grade')+' '+fmt(grade))+'</h2>'+
+    group.map(job=>jobCard(job,ready.has(job.id),'h3')).join('')+'</section>').join('');
+}
+function jobCard(j,justReady,titleTag='h2'){
+  return '<article class="card job"><div class="job-thumb">'+icon('play')+'</div><div class="job-info"><'+titleTag+' '+attr(j.project.lang)+'>'+esc(j.project.title)+'</'+titleTag+'><p><bdi>'+esc(state.config.modes.find(m=>m.id===j.project.mode)?.name)+'</bdi> · '+date(j.created)+' · '+t(j.shared?'shared':'private')+'</p>'+
+    '<div class="status '+j.status+(justReady?' just-ready':'')+'">'+t(j.status)+'</div>'+(j.error?'<p class="warning" role="status">'+t(j.error)+'</p>':'')+'</div><div class="job-actions">'+
     (j.status==='ready'?button('watch','watch',j.id,'button primary','play')+button('openDraft','openDraft',j.id,'button plain')+
       (j.shared?button('revoke','revoke',j.id,'button plain'):'')+button('share','share',j.id,'button soft'):
       active(j)?button('openDraft','openDraft',j.id,'button soft')+button('cancel','cancel',j.id,'button plain'):
-      button('retry','retry',j.id,'button soft')+button('openDraft','openDraft',j.id,'button plain'))+'</div></article>').join('');
+      button('retry','retry',j.id,'button soft')+button('openDraft','openDraft',j.id,'button plain'))+'</div></article>';
 }
 function libraryRenderHint(){return t('next');}
 function library(){
   frame('<div class="page-entry">'+heading('library')+button('create','page','create','button primary','create')+'</div><p id="library-hint" class="subtle library-hint">'+(state.jobs.some(active)?libraryRenderHint():'')+'</p>'+
     (state.link?'<div class="card share"><label class="field"><span>'+t('shared')+'</span><input id="share-url" readonly value="'+esc(state.link)+'" dir="ltr"></label>'+button('copy','copy','','button soft')+'</div>':'')+
-    (state.player?videoPane(state.player):'')+libraryFilterBar()+'<div id="jobs" class="job-list" aria-live="polite">'+jobList()+'</div>');
+    (state.player?videoPane(state.player):'')+libraryTools()+'<div id="jobs" class="job-list" aria-live="polite">'+jobList()+'</div>');
 }
 function billing(){
   const b=state.bill;
@@ -169,9 +206,12 @@ async function refreshJobs(render=true,background=false){
   if(request!==jobsRequest||!state.user?.email)return;
   if(background&&(state.page!=='library'||state.submitting||state.actionPending||$('#jobs')?.contains(document.activeElement)))return;
   if(JSON.stringify(list)===JSON.stringify(state.jobs))return;
+  const previouslyActive=new Set(state.jobs.filter(active).map(job=>job.id));
+  const ready=new Set(list.filter(job=>job.status==='ready'&&previouslyActive.has(job.id)).map(job=>job.id));
   state.jobs=list;
   if(render&&state.page==='library'&&$('#jobs')){
-    $('#jobs').innerHTML=jobList();
+    $('#jobs').innerHTML=jobList(ready);
+    if(ready.size)log('renderReady','success');
     const hint=$('#library-hint');
     if(hint)hint.textContent=state.jobs.some(active)?libraryRenderHint():'';
   }
@@ -205,6 +245,9 @@ function cleared(){
   clearTimeout(pollTimer);
   state.authEmail='';
   state.jobs=[];
+  state.libraryFilter='all';
+  state.libraryGrouping='none';
+  state.guide='offer';
   state.bill=null;
   state.project=null;
   state.promptRequest=null;
@@ -221,12 +264,25 @@ function recordJob(row){
 }
 async function showQueued(row){
   recordJob(row);
+  if(state.guide!=='off')finishGuide();
   state.libraryFilter='all';
   state.stage='lesson';
   await go('library',true,false);
   log('sent','success');
 }
 const actions={
+  startGuide:()=>{
+    state.guide='running';
+    if(!state.form.notes.trim())Object.assign(state.form,state.config.samples[state.form.lang]);
+    state.promptRequest=null;
+    paint();
+    focus('[data-intent="draft"]');
+  },
+  skipGuide:()=>{
+    finishGuide();
+    paint();
+    focus(state.stage==='lesson'?'[name="notes"]':'[name="project-title"]');
+  },
   libraryFilter:(id)=>{
     if(!Object.hasOwn(libraryFilters,id)||state.libraryFilter===id)return;
     state.libraryFilter=id;
@@ -235,7 +291,7 @@ const actions={
     $('#jobs').innerHTML=jobList();
   },
   page:(page)=>go(page),register:()=>{state.showRegister=!state.showRegister;state.notice=null;paint();focus('#auth-form [name="email"]');},
-  demo:async()=>{await api('/demo','POST',{}); state.user=await api('/me');await go(state.page);},
+  demo:async()=>{await api('/demo','POST',{}); state.user=await api('/me');state.guide=restoreGuide();await go(state.page);},
   sample:()=>{Object.assign(state.form,state.config.samples[state.form.lang]);state.promptRequest=null;paint();focus('[name="notes"]');},
   back:()=>{state.stage='lesson';paint();focus('[name="notes"]');},
   add:()=>{state.project.scenes.push({title:'',narration:'',template:'diagram',visual:''});state.request=null;state.review=false;paint();},
@@ -316,6 +372,11 @@ app.addEventListener('input',event=>{
   }
 });
 app.addEventListener('change',event=>{
+  if(event.target.name==='library-grouping'){
+    state.libraryGrouping=event.target.value==='grade'?'grade':'none';
+    $('#jobs').innerHTML=jobList();
+    return;
+  }
   if(event.target.name==='ui-lang'){
     if(state.submitting||state.actionPending){event.target.value=state.lang;return;}
     state.lang=event.target.value;
@@ -340,6 +401,7 @@ app.addEventListener('submit',async event=>{
     if(form.id==='auth-form'){
       await api(state.showRegister?'/register':'/login','POST',values);
       state.user=await api('/me');
+      state.guide=restoreGuide();
       return await go(state.page);
     }
     if(form.id==='delete-form'){
@@ -357,7 +419,7 @@ app.addEventListener('submit',async event=>{
         return;
       }
       state.project=await api('/draft','POST',state.form);
-      state.stage='storyboard';state.review=false;state.request=null;state.notice=null;paint();focus('[name="project-title"]');return;
+      state.stage='storyboard';state.review=false;state.request=null;state.notice=null;paint();$('.draft-head')?.classList.add('storyboard-arrived');focus('[name="project-title"]');return;
     }
     if(form.id==='editor'&&state.review){
       state.request||=crypto.randomUUID();
@@ -387,7 +449,7 @@ async function init(){
       return;
     }
     [state.config,state.user]=await Promise.all([api('/config'),api('/me')]);
-    if(state.user?.email)await go(state.page,false);else paint();
+    if(state.user?.email){state.guide=restoreGuide();await go(state.page,false);}else paint();
   }catch(error){
     app.innerHTML='<main class="startup"><p role="status">'+esc(t(error.message))+'</p><button type="button" class="button primary">'+t('retry')+'</button></main>';
     $('.startup button').addEventListener('click',init,{once:true});

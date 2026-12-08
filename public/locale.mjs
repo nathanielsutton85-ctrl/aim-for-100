@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: MIT
 const rows={
+ firstLesson:["Make your first lesson","הכינו את השיעור הראשון שלכם","Créez votre première leçon","أنشئ درسك الأول"],
+ firstLessonHelp:["Start with a sample lesson, review the storyboard, then make your video.","התחילו בשיעור לדוגמה, בדקו את לוח הסצנות ואז צרו סרטון.","Partez d’une leçon exemple, vérifiez le storyboard, puis créez votre vidéo.","ابدأ بدرس نموذجي، ثم راجع لوحة المشاهد وأنشئ الفيديو."],
+ startGuide:["Start guided lesson","התחלת שיעור מודרך","Lancer la leçon guidée","ابدأ الدرس الموجّه"],
+ skipGuide:["Skip guide","דילוג על ההדרכה","Passer le guide","تخطّي الدليل"],
+ guideDraft:["Review the notes, then generate your storyboard.","עברו על ההערות ואז הפיקו את לוח הסצנות.","Relisez les notes, puis créez le storyboard.","راجع الملاحظات ثم أنشئ لوحة المشاهد."],
+ guideRender:["Review each scene, confirm it’s ready, then create your video.","בדקו כל סצנה, אשרו שהיא מוכנה ואז צרו את הסרטון.","Vérifiez chaque scène, confirmez, puis créez votre vidéo.","راجع كل مشهد وأكّد جاهزيته، ثم أنشئ الفيديو."],
+ groupVideos:["Group videos","קיבוץ סרטונים","Regrouper les vidéos","تجميع الفيديوهات"],
+ noGrouping:["No grouping","ללא קיבוץ","Sans regroupement","بدون تجميع"],
+ groupGrade:["By grade","לפי כיתה","Par niveau","حسب الصف"],
+ unknownGrade:["Grade unspecified","כיתה לא צוינה","Niveau non renseigné","الصف غير محدد"],
+ renderReady:["Your video is ready.","הסרטון שלכם מוכן.","Votre vidéo est prête.","الفيديو جاهز."],
+
  libraryStatus:['Filter by video status','סינון לפי סטטוס הסרטון','Filtrer par état de la vidéo','التصفية حسب حالة الفيديو'],
  allVideos:['All videos','כל הסרטונים','Toutes les vidéos','كل الفيديوهات'],
  workingVideos:['In progress','בתהליך','En cours','قيد التنفيذ'],

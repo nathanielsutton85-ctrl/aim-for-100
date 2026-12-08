@@ -353,3 +353,19 @@ footer{border-color:var(--line)}
 .plan-price{display:grid;gap:.125rem;margin-block:.25rem .75rem}
 .plan-price .price{margin:0}
 .plan-allowance{font-size:.875rem;font-weight:600;margin-block:0 .5rem}
+
+.first-lesson{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;margin-block:0 1rem;background:#f3edf9;border-color:#dfd2ed}
+.first-lesson h2{margin:0 0 .35rem}
+.first-lesson p{max-width:60ch}
+.first-lesson .actions{flex-wrap:wrap}
+.library-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-block:1rem}
+.library-tools .library-filters,.library-tools .field{margin:0}
+.library-tools .field{display:flex;align-items:center;flex-wrap:wrap}
+.library-tools select{width:auto;max-width:100%;min-height:44px}
+.job-group{display:grid;gap:.5rem;min-width:0}
+.job-group+.job-group{margin-block-start:.7rem}
+.job-group-heading{font-size:.95rem;margin:0;color:var(--muted)}
+.job-info h3{font-size:1rem;margin:0 0 4px;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){.storyboard-arrived{animation:storyboard-arrival .24s ease-out both}.status.just-ready{animation:ready-arrival .65s ease-out both}}
+@keyframes storyboard-arrival{from{opacity:.55;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@keyframes ready-arrival{from{opacity:.65;box-shadow:0 0 0 4px #b8ddc6}to{opacity:1;box-shadow:0 0 0 0 transparent}}
