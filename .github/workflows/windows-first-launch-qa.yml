@@ -138,10 +138,12 @@ jobs:
                   }
                   if (BlenderReady(root)) return;
                   string archive = Path.Combine(root, BlenderFolder + ".zip.part");
-                  string stage = Path.Combine(root, "extract-" + Guid.NewGuid().ToString("N"));
+                  string stage = Path.Combine(root, "unpack");
                   string destination = Path.Combine(root, BlenderFolder);
                   try
                   {
+                      // The setup lock protects this directory, including after an interrupted installation.
+                      if (Directory.Exists(stage)) Directory.Delete(stage, true);
                       Download(BlenderUrl + BlenderFolder + ".zip", archive, Arm64 ? 302503373 : 425299259, BlenderDigest, cancel,
                           p => progress(p * 9 / 10, "Downloading the video renderer…"));
                       progress(90, "Preparing the video renderer…");
@@ -283,5 +285,16 @@ jobs:
           '@ | Set-Content -LiteralPath $checkFile -Encoding utf8
           & $compiler /nologo /codepage:65001 /target:exe /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$exe" $setupFile $checkFile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <startup>
+              <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2"/>
+            </startup>
+            <runtime>
+              <AppContextSwitchOverrides value="Switch.System.IO.BlockLongPaths=false;Switch.System.IO.UseLegacyPathHandling=false"/>
+            </runtime>
+          </configuration>
+          '@ | Set-Content -LiteralPath ($exe + '.config') -Encoding utf8
           & $exe $root
           exit $LASTEXITCODE
