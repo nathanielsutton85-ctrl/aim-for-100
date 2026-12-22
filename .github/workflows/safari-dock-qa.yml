@@ -267,14 +267,44 @@ jobs:
             sleep 1
           done
           grep -q 'QA:all-rendered:true' safari-qa.log
-          command -v ffprobe
-          command -v ffmpeg
-          for video in en20.mp4 he30.mp4; do
-            ffprobe -v error -show_entries stream=codec_type,codec_name,duration -of json "$video"
-            test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$video")" = audio
-            test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$video")" = video
-            ffmpeg -hide_banner -i "$video" -vn -af volumedetect -f null - 2> "$video.audio.log"
-            cat "$video.audio.log"
-            python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.search(r"mean_volume: (-?[0-9.]+) dB",s); assert m and float(m.group(1)) > -45, "Missing or silent narration"' "$video.audio.log"
-          done
-          echo 'PASS: real neural voice MP4s at 20 and 30 seconds playback fully, seek in both directions, and contain non-silent audio.'
+          cat > verify-media.swift <<'SWIFT'
+          import Foundation
+          import AVFoundation
+          import CoreMedia
+          import AudioToolbox
+          func require(_ condition: Bool, _ reason: String) {
+            if !condition { fputs("FAIL: "+reason+"\n", stderr); exit(1) }
+          }
+          for name in ["en20", "he30"] {
+            let asset=AVURLAsset(url: URL(fileURLWithPath: name+".mp4"))
+            let videos=asset.tracks(withMediaType:.video)
+            let audios=asset.tracks(withMediaType:.audio)
+            require(!videos.isEmpty && !audios.isEmpty, name+" missing audio or video track")
+            let duration=CMTimeGetSeconds(asset.duration)
+            require(abs(duration-(name == "en20" ? 20 : 30)) < 0.75, name+" incorrect duration")
+            let reader=try AVAssetReader(asset:asset)
+            let output=AVAssetReaderTrackOutput(track:audios[0],outputSettings:[AVFormatIDKey:kAudioFormatLinearPCM,AVLinearPCMBitDepthKey:16,AVLinearPCMIsFloatKey:false,AVLinearPCMIsBigEndianKey:false,AVLinearPCMIsNonInterleaved:false])
+            require(reader.canAdd(output),name+" cannot decode audio")
+            reader.add(output)
+            require(reader.startReading(),name+" decoder did not start")
+            var count=0, sum=0.0, peak=0.0
+            while let sample=output.copyNextSampleBuffer() {
+              guard let block=CMSampleBufferGetDataBuffer(sample) else { continue }
+              let n=CMBlockBufferGetDataLength(block)
+              if n<2 { continue }
+              let bytesToCopy=(n/2)*2
+              var values=[Int16](repeating:0,count:n/2)
+              let result=values.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block,atOffset:0,dataLength:bytesToCopy,destination:bytes.baseAddress!)
+              }
+              require(result == kCMBlockBufferNoErr,name+" could not read decoded samples")
+              for value in values { let amp=Double(value)/32768.0; sum+=amp*amp; peak=max(peak,abs(amp)); count+=1 }
+            }
+            require(reader.status == .completed && count>10000,name+" incomplete audio decoding")
+            let db=10*log10(sum/Double(count))
+            require(db.isFinite && db > -45 && peak>0.01,name+" silent audio")
+            print("PASS: "+name+" MP4, duration "+String(duration)+", audio samples "+String(count)+", RMS dBFS "+String(db)+", peak "+String(peak))
+          }
+          SWIFT
+          swift verify-media.swift
+          echo 'PASS: real neural voice MP4s at 20 and 30 seconds playback fully, seek in both directions, and contain non-silent decoded audio.'
