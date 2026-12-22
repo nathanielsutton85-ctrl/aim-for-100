@@ -36,6 +36,20 @@ jobs:
           source=source.replace("'--disable-gpu','--user-data-dir='","'--disable-gpu','--disable-dev-shm-usage','--user-data-dir='");
           source=source.replace("stdio:'ignore'","stdio:['ignore','ignore','inherit']");
           source=source.replace("'Edge debugger did not start.');","'Chrome debugger did not start.',45000);");
+          const blockStart=source.indexOf('  if(native){\n    await waitFor');
+          const blockEnd=source.indexOf('  for(const platform of native?',blockStart);
+          if(blockStart<0||blockEnd<0) throw Error('Expected native QA block');
+          source=source.slice(0,blockStart)+[
+            '  if(native){',
+            '    await waitFor("matchMedia(\'(display-mode: standalone)\').matches");',
+            '    await waitFor(has(\'[href^="/local-studio"]\'));',
+            '    await evalJs("document.querySelector(\'[href^=\"/local-studio\"]\').click()");',
+            '    await waitFor("location.pathname === \'/local-studio\' && Boolean(document.querySelector(\'#gift-required\'))");',
+            '    console.log(process.platform+": Chrome app-window startup passed. OS installation was not exercised.");',
+            '  }',
+            ''
+          ].join('\n')+source.slice(blockEnd);
+          source=source.replace("'--user-data-dir='+profile,base","'--user-data-dir='+profile,native?'--app='+base:base");
           writeFileSync(path,source);
           QA_PATCH
           node --test
