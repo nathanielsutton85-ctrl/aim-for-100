@@ -1,0 +1,40 @@
+name: Mac and Linux app QA
+on:
+  push:
+    branches: [codex/mac-linux-app-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-and-render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Extract QA source and verify website routes
+        run: |
+          unzip -o mac-linux-qa-source.zip
+          node --test
+      - name: Install and render a narrated lesson
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export AIM_QA_EDGE='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+            test -x "$AIM_QA_EDGE"
+            node web-app/qa-native.mjs --native
+          else
+            AIM_QA_EDGE="$(command -v google-chrome)"
+            export AIM_QA_EDGE
+            xvfb-run --auto-servernum node web-app/qa-native.mjs --native
+          fi
