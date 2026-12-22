@@ -43,7 +43,7 @@ jobs:
             '  if(native){',
             '    await waitFor("matchMedia(\'(display-mode: standalone)\').matches");',
             '    await waitFor(has(\'[href^="/local-studio"]\'));',
-            '    await evalJs("document.querySelector(\'[href^=\"/local-studio\"]\').click()");',
+            "    await evalJs(\"Array.from(document.links).find(link=>link.pathname==='/local-studio').click()\");",
             '    await waitFor("location.pathname === \'/local-studio\' && Boolean(document.querySelector(\'#gift-required\'))");',
             '    console.log(process.platform+": Chrome app-window startup passed. OS installation was not exercised.");',
             '  }',
@@ -52,6 +52,7 @@ jobs:
           source=source.replace("'--user-data-dir='+profile,base","'--user-data-dir='+profile,native?'--app='+base:base");
           writeFileSync(path,source);
           QA_PATCH
+          node --check web-app/qa-native.mjs
           node --test
       - name: Install and render a narrated lesson
         shell: bash
