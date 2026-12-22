@@ -148,7 +148,18 @@ jobs:
           app="$(cat installed-apps.txt)"
           test -f "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist"
-          open "$app"
+          # Safari creates the app bundle asynchronously. Wait for LaunchServices to finish.
+          opened=false
+          for i in {1..30}; do
+            if open "$app"; then opened=true; break; fi
+            sleep 2
+          done
+          if [[ "$opened" != true ]]; then
+            echo 'Safari app bundle could not be launched after 60 seconds.'
+            ls -la "$app/Contents" "$app/Contents/MacOS" || true
+            /usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist" || true
+            exit 1
+          fi
           for i in {1..60}; do
             if grep -q 'QA:studio-gift' safari-qa.log; then break; fi
             sleep 1
