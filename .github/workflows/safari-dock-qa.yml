@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,13 +47,81 @@ jobs:
           `);
           const studio='web-app/qa-studio/index.html';
           let html=readFileSync(studio,'utf8');
+          html=html.replace('runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{','runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{');
           const end=html.lastIndexOf('</script>');
           if(end<0)throw Error('Missing studio script');
           html=html.slice(0,end)+`
+          const qaReport=async (label,data)=>fetch('/health?qa='+encodeURIComponent(label+':'+JSON.stringify(data)),{cache:'no-store'});
+          const qaCheck=(condition,message)=>{if(!condition)throw Error(message)};
+          async function qaPrepare(){
+            try{
+              await installVoiceGift((done,total)=>{void qaReport('download',{done,total})});
+              const setup=await testVoiceGift();
+              await qaReport('voices',setup);
+              qaCheck(setup.missing===0&&!setup.failed.length&&!setup.interrupted,'Four voice setup failed');
+              const trigger=document.createElement('button');
+              trigger.textContent='Start Safari render verification';
+              trigger.style.cssText='position:fixed;left:20px;top:20px;z-index:99999;padding:20px;background:white;color:black';
+              document.body.append(trigger);
+              trigger.addEventListener('click',async event=>{
+                if(!event.isTrusted)return;
+                trigger.disabled=true;
+                try{
+                  renderAudio??=new AudioContext();
+                  const unlocking=renderAudio.resume();
+                  await Promise.race([unlocking,new Promise((_,reject)=>setTimeout(()=>reject(Error("Safari audio unlock timed out")),5000))]);
+                  await qaMovie({lang:'en',title:'Earth and its seasons',mode:'aes1',targetSeconds:20,scenes:[
+                    {template:'diagram',title:'Sunlight',visual:'Sunlight',items:['Earth','Sun'],narration:'Earth travels around the Sun.'},
+                    {template:'timeline',title:'The year',visual:'The year',items:['Spring','Summer'],narration:'The seasons change as Earth travels.'}]},'en20');
+                  const mode=modes.find(item=>item.seconds===40);
+                  qaCheck(mode,'40 second mode missing');
+                  await qaMovie({lang:'he',title:'כדור הארץ ועונות השנה',mode:mode.id,targetSeconds:30,scenes:[
+                    {template:'diagram',title:'השמש',visual:'השמש',items:['כדור הארץ','השמש'],narration:'כדור הארץ מקיף את השמש במשך שנה.'},
+                    {template:'timeline',title:'עונות השנה',visual:'עונות השנה',items:['אביב','קיץ'],narration:'נטיית כדור הארץ גורמת לשינויים בעונות השנה.'}]},'he30');
+                  await qaReport('all-rendered',true);
+                }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+              },{once:true});
+              trigger.focus();
+              await qaReport('render-ready',{focused:document.activeElement===trigger});
+            }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+          }
+          async function qaMovie(project,name){
+            await qaReport('render-start',name);
+            let voice;
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),150000);
+            let blob;
+            try{blob=await recordPreviewVideo(project,controller.signal,()=>{},value=>{voice=value})}
+            finally{clearTimeout(timer)}
+            qaCheck(voice==='neural','Render did not use downloaded neural voice');
+            qaCheck(blob.size>10000&&blob.type.startsWith('video/mp4'),'Expected playable MP4: '+blob.type);
+            const transfer=await fetch('/__qa_video?name='+name,{method:'POST',body:blob});
+            qaCheck(transfer.ok,'Test artifact write failed');
+            const video=document.createElement('video');
+            video.controls=true;video.playsInline=true;video.muted=true;
+            video.style.cssText='position:fixed;left:20px;top:90px;width:480px;height:270px;z-index:99999;background:black';
+            document.body.append(video);
+            const url=URL.createObjectURL(blob);
+            function waitEvent(event,ms){return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Timed out: '+event)),ms);video.addEventListener(event,()=>{clearTimeout(timeout);resolve()},{once:true});video.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Video error'))},{once:true})})}
+            try{
+              const metadata=waitEvent('loadedmetadata',15000);
+              video.src=url;await metadata;
+              qaCheck(Math.abs(video.duration-project.targetSeconds)<.75,'Unexpected duration '+video.duration);
+              const ended=waitEvent('ended',Math.ceil((video.duration+15)*1000));
+              await video.play();await ended;
+              qaCheck(video.ended&&video.currentTime>=video.duration-.25,'Playback did not reach end');
+              let seeked=waitEvent('seeked',10000);video.currentTime=2;await seeked;
+              qaCheck(Math.abs(video.currentTime-2)<.25,'Backward seek failed');
+              seeked=waitEvent('seeked',10000);video.currentTime=project.targetSeconds-.5;await seeked;
+              qaCheck(Math.abs(video.currentTime-(project.targetSeconds-.5))<.25,'Forward seek failed');
+              await qaReport('movie',{name,duration:video.duration,bytes:blob.size,type:blob.type,voice,ended:true,seek:video.currentTime});
+            }finally{video.remove();URL.revokeObjectURL(url)}
+          }
           const qaTimer=setInterval(()=>{
             if((matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)&&document.querySelector('#gift-required')){
               clearInterval(qaTimer);
               fetch('/health?qa=studio-gift',{cache:'no-store'});
+              qaPrepare();
             }
           },500);
           `+html.slice(end);
@@ -72,6 +140,17 @@ jobs:
           const zip=join(tmp,'fixture.zip');
           writeFileSync(zip,'test only');
           const app=makeApp({PUBLIC_ORIGIN:base,DATA_DIR:tmp,DEMO_ENABLED:'1',WINDOWS_PILOT_ZIP:zip,WEB_STUDIO_DIR:resolve('web-app/qa-studio')});
+          const handlers=app.server.listeners('request');
+          app.server.removeAllListeners('request');
+          app.server.on('request',async(req,res)=>{
+            const url=new URL(req.url,base);
+            if(req.method==='POST'&&url.pathname==='/__qa_video'&&['en20','he30'].includes(url.searchParams.get('name'))){
+              const chunks=[];let count=0;
+              for await(const chunk of req){count+=chunk.length;if(count>100000000){res.writeHead(413);res.end();return;}chunks.push(chunk)}
+              writeFileSync(url.searchParams.get('name')+'.mp4',Buffer.concat(chunks));res.writeHead(200);res.end('ok');return;
+            }
+            for(const handler of handlers)handler.call(app.server,req,res);
+          });
           app.server.prependListener('request',req=>{
             const url=new URL(req.url,base);
             if(url.pathname==='/health'&&url.searchParams.has('qa'))console.log('QA:'+url.searchParams.get('qa'));
@@ -168,3 +247,34 @@ jobs:
           grep -q 'QA:studio-request' safari-qa.log
           grep -q 'QA:studio-gift' safari-qa.log
           echo 'PASS: Safari native Add to Dock installed a real app, launched standalone and opened the required gift screen.'
+          for i in {1..480}; do
+            if grep -q 'QA:failure:' safari-qa.log; then exit 1; fi
+            if grep -q 'QA:render-ready:' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:render-ready:' safari-qa.log
+          grep -q 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' safari-qa.log
+          open "$app"
+          sleep 1
+          osascript -e 'tell application "System Events" to key code 36'
+          sleep 3
+          if ! grep -q 'QA:render-start:' safari-qa.log; then
+            osascript -e 'tell application "System Events" to key code 49'
+          fi
+          for i in {1..390}; do
+            if grep -q 'QA:failure:' safari-qa.log; then exit 1; fi
+            if grep -q 'QA:all-rendered:true' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:all-rendered:true' safari-qa.log
+          command -v ffprobe
+          command -v ffmpeg
+          for video in en20.mp4 he30.mp4; do
+            ffprobe -v error -show_entries stream=codec_type,codec_name,duration -of json "$video"
+            test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$video")" = audio
+            test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$video")" = video
+            ffmpeg -hide_banner -i "$video" -vn -af volumedetect -f null - 2> "$video.audio.log"
+            cat "$video.audio.log"
+            python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.search(r"mean_volume: (-?[0-9.]+) dB",s); assert m and float(m.group(1)) > -45, "Missing or silent narration"' "$video.audio.log"
+          done
+          echo 'PASS: real neural voice MP4s at 20 and 30 seconds playback fully, seek in both directions, and contain non-silent audio.'
