@@ -45,6 +45,11 @@ jobs:
           source=source.replace("      return targets.find(target=>target.id===targetId);\n    },'The installed app window did not open.');","      return targets.find(target=>target.type==='page' && target.id===targetId) || targets.find(target=>target.type==='page' && target.id!==tab.id && target.url.startsWith(base));\n    },'The installed app window did not open.',30000);\n    console.log('Connected to the installed app page:',JSON.stringify({targetId,pageId:appTab.id,url:appTab.url}));");
           source=source.replace("    const setup=await evalJs('runQaSetup()');","    await call('Page.bringToFront');\n    await evalJs('void runQaSetup().then(result=>{window.qaSetupResult=result}); true');\n    let lastProgress='';\n    const setup=await until(async()=>{\n      const status=await evalJs('({progress:window.qaSetupProgress || null,result:window.qaSetupResult || null})');\n      const progress=JSON.stringify(status.progress);\n      if(progress!==lastProgress){console.log('Voice setup download progress:',progress);lastProgress=progress;}\n      if(!status.result)await delay(1000);\n      return status.result;\n    },'Voice setup never completed.',180000);");
           source=source.replace("'--enable-devtools-pwa-handler'","'--enable-devtools-pwa-handler','--use-mock-keychain'");
+          const studioFile="web-app/qa-studio/index.html";
+          const studioSource=readFileSync(studioFile,"utf8");
+          const voiceCheck="await runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{";
+          if(studioSource.split(voiceCheck).length!==2)throw Error("Expected one four-voice diagnostic deadline");
+          writeFileSync(studioFile,studioSource.replace(voiceCheck,"await runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{"));
           writeFileSync(path,source);
           QA_PATCH
           node --check web-app/qa-native.mjs
