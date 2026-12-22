@@ -1,0 +1,159 @@
+name: Safari Add to Dock QA
+on:
+  push:
+    branches: [codex/mac-linux-app-qa]
+    paths: ['.github/workflows/safari-dock-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safari-dock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare actual site with temporary test observations
+        shell: bash
+        run: |
+          unzip -o mac-linux-qa-source.zip
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const client='public/client.mjs';
+          writeFileSync(client,readFileSync(client,'utf8')+`
+          let qaReported=false;
+          let qaLogin=false;
+          setInterval(()=>{
+            const demo=document.querySelector('[data-action="demo"]');
+            if(demo&&!qaLogin){qaLogin=true;demo.click();return;}
+            const standalone=inWebApp();
+            const heading=document.querySelector('h1')?.textContent;
+            const studio=document.querySelector('[href^="/local-studio"]');
+            if(!qaReported&&((!standalone&&heading==='Install the web app'&&!studio)||(standalone&&studio))){
+              qaReported=true;
+              fetch('/health?qa='+(standalone?'standalone':'tab-blocked'),{cache:'no-store'}).then(()=>{
+                if(standalone)studio.click();
+              });
+            }
+          },750);
+          `);
+          const studio='web-app/qa-studio/index.html';
+          let html=readFileSync(studio,'utf8');
+          const end=html.lastIndexOf('</script>');
+          if(end<0)throw Error('Missing studio script');
+          html=html.slice(0,end)+`
+          const qaTimer=setInterval(()=>{
+            if((matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)&&document.querySelector('#gift-required')){
+              clearInterval(qaTimer);
+              fetch('/health?qa=studio-gift',{cache:'no-store'});
+            }
+          },500);
+          `+html.slice(end);
+          writeFileSync(studio,html);
+          const csp='web-app.mjs';
+          const src=readFileSync(csp,'utf8');
+          writeFileSync(csp,src.replace("connect-src https://","connect-src "+String.fromCharCode(92)+"'self"+String.fromCharCode(92)+"' https://"));
+          JS
+          cat > safari-qa.mjs <<'JS'
+          import {makeApp} from './server.mjs';
+          import {mkdtempSync,writeFileSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join,resolve} from 'node:path';
+          const base='http://127.0.0.1:43218';
+          const tmp=mkdtempSync(join(tmpdir(),'aim-safari-'));
+          const zip=join(tmp,'fixture.zip');
+          writeFileSync(zip,'test only');
+          const app=makeApp({PUBLIC_ORIGIN:base,DATA_DIR:tmp,DEMO_ENABLED:'1',WINDOWS_PILOT_ZIP:zip,WEB_STUDIO_DIR:resolve('web-app/qa-studio')});
+          app.server.prependListener('request',req=>{
+            const url=new URL(req.url,base);
+            if(url.pathname==='/health'&&url.searchParams.has('qa'))console.log('QA:'+url.searchParams.get('qa'));
+            if(url.pathname==='/local-studio')console.log('QA:studio-request');
+          });
+          app.server.listen(43218,'127.0.0.1',()=>console.log('READY'));
+          JS
+          node --check public/client.mjs
+          node --check web-app.mjs
+      - name: Install via Safari UI and open OS-installed app
+        shell: bash
+        run: |
+          set -euo pipefail
+          node safari-qa.mjs > safari-qa.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat safari-qa.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:43218/health; then break; fi
+            sleep 1
+          done
+          sw_vers
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist
+          open -a Safari http://127.0.0.1:43218/
+          for i in {1..45}; do
+            if grep -q 'QA:tab-blocked' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:tab-blocked' safari-qa.log
+          echo 'Verified: ordinary Safari tab blocks studio access.'
+          mkdir -p "$HOME/Applications"
+          find "$HOME/Applications" -maxdepth 1 -name '*.app' -print | sort > before-apps.txt
+          osascript <<'APPLESCRIPT'
+          tell application "Safari" to activate
+          delay 2
+          tell application "System Events"
+            tell process "Safari"
+              set frontmost to true
+              set fileMenu to menu 1 of menu bar item "File" of menu bar 1
+              log (name of every menu item of fileMenu)
+              set dockItem to missing value
+              repeat with m in menu items of fileMenu
+                try
+                  if (name of m) starts with "Add to Dock" then
+                    set dockItem to m
+                    exit repeat
+                  end if
+                end try
+              end repeat
+              if dockItem is missing value then error "Safari File menu has no Add to Dock item."
+              if not (enabled of dockItem) then error "Safari Add to Dock is disabled."
+              click dockItem
+              repeat 20 times
+                delay 1
+                if exists button "Add" of sheet 1 of window 1 then
+                  click button "Add" of sheet 1 of window 1
+                  return "Clicked Add in Safari sheet"
+                else if exists button "Add" of window 1 then
+                  click button "Add" of window 1
+                  return "Clicked Add in Safari window"
+                end if
+              end repeat
+              error "Safari Add confirmation not found."
+            end tell
+          end tell
+          APPLESCRIPT
+          for i in {1..30}; do
+            find "$HOME/Applications" -maxdepth 1 -name '*.app' -print | sort > after-apps.txt
+            comm -13 before-apps.txt after-apps.txt > installed-apps.txt
+            if [[ -s installed-apps.txt ]]; then break; fi
+            sleep 1
+          done
+          cat installed-apps.txt
+          test "$(wc -l < installed-apps.txt | tr -d ' ')" = 1
+          app="$(cat installed-apps.txt)"
+          test -f "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist"
+          open "$app"
+          for i in {1..60}; do
+            if grep -q 'QA:studio-gift' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:standalone' safari-qa.log
+          grep -q 'QA:studio-request' safari-qa.log
+          grep -q 'QA:studio-gift' safari-qa.log
+          echo 'PASS: Safari native Add to Dock installed a real app, launched standalone and opened the required gift screen.'
