@@ -49,13 +49,32 @@ jobs:
           let html=readFileSync(studio,'utf8');
           html=html.replace('runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{','runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{');
           const patch=(from,to)=>{if(html.split(from).length!==2)throw Error('Expected one renderer anchor: '+from);html=html.replace(from,to)};
-          patch("function capturePreviewVideo(project,signal,onProgress,canvas,ctx,narration,pages,duration,mimeType){","async function capturePreviewVideo(project,signal,onProgress,canvas,ctx,narration,pages,duration,mimeType){");
-          patch("  const stream=canvas.captureStream(videoFps);","  const stream=canvas.captureStream(videoFps);\n  const capturedVideo=stream.getVideoTracks()[0];\n  if(!capturedVideo){stream.getTracks().forEach(track=>track.stop());source.disconnect();throw Error('browserVideoUnavailable')}\n  const safariCanvas=/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent)&&!canvas.isConnected;\n  const previousStyle=canvas.style.cssText;\n  const detachPreview=()=>{if(safariCanvas){canvas.remove();canvas.style.cssText=previousStyle}};\n  if(safariCanvas){\n    canvas.style.cssText='position:fixed;bottom:12px;right:12px;width:160px;height:90px;z-index:20;pointer-events:none';document.body.append(canvas);\n    for(let i=0;i<3;i++){await new Promise(requestAnimationFrame);drawPreviewFrame(ctx,project,pages[0],0,duration);capturedVideo.requestFrame?.()}\n    await new Promise(requestAnimationFrame);\n    if(signal.aborted){detachPreview();stream.getTracks().forEach(track=>track.stop());source.disconnect();throw Error('cancelled')}\n  }");
-          patch("catch(error){stream.getTracks().forEach(track=>track.stop());source.disconnect();throw error;}","catch(error){detachPreview();stream.getTracks().forEach(track=>track.stop());source.disconnect();throw error;}");
-          patch("      cancelAnimationFrame(raf);\n      document.removeEventListener('visibilitychange',visibility);","      cancelAnimationFrame(raf);\n      detachPreview();\n      document.removeEventListener('visibilitychange',visibility);");
-          patch("    let lastSecond;","    let lastSecond;let lastRequestedFrame=-1;");
-          patch("        drawPreviewFrame(ctx,project,page,elapsed,duration);","        drawPreviewFrame(ctx,project,page,elapsed,duration);\n        if(safariCanvas){const frameNumber=Math.floor(elapsed*videoFps);if(frameNumber!==lastRequestedFrame){lastRequestedFrame=frameNumber;capturedVideo.requestFrame?.()}}");
-          patch("    video.onloadedmetadata=()=>{\n      if(!Number.isFinite(video.duration)","    video.onloadedmetadata=()=>{\n      if(!video.videoWidth||!video.videoHeight||(video.audioTracks&&video.audioTracks.length===0)){finish(Error('offlineRenderFailed'));return;}\n      if(!Number.isFinite(video.duration)");
+          const trackCheck=`
+          async function previewMp4Tracks(blob){
+            const bytes=new Uint8Array(await blob.arrayBuffer());
+            const view=new DataView(bytes.buffer);
+            const textAt=(i)=>String.fromCharCode(...bytes.slice(i,i+4));
+            const typesFound=new Set();
+            function walk(start,end,depth){
+              if(depth>8)return;
+              for(let pos=start;pos+8<=end;){
+                let size=view.getUint32(pos);const kind=textAt(pos+4);let header=8;
+                if(size===1){if(pos+16>end)return;const large=view.getBigUint64(pos+8);if(large>BigInt(Number.MAX_SAFE_INTEGER))return;size=Number(large);header=16;}
+                if(size===0)size=end-pos;
+                if(size<header||pos+size>end)return;
+                if(kind==='hdlr'&&pos+header+12<=pos+size)typesFound.add(textAt(pos+header+8));
+                if(['moov','trak','mdia'].includes(kind))walk(pos+header,pos+size,depth+1);
+                pos+=size;
+              }
+            }
+            walk(0,bytes.length,0);
+            return [...typesFound].sort();
+          }
+          `;
+          patch('function confirmPreviewPlayback(blob,expectedDuration,signal){',trackCheck+'\nfunction confirmPreviewPlayback(blob,expectedDuration,signal){');
+          patch('  for(const mimeType of types){',"  const safari=/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent);\n  for(const mimeType of (safari?types.flatMap(type=>[type,type]):types)){");
+          patch('      await confirmPreviewPlayback(blob,duration,signal);',"      if(blob.type.startsWith('video/mp4')){const found=await previewMp4Tracks(blob);await qaReport('encoded-tracks',{mimeType,found,bytes:blob.size});if(!found.includes('vide')||!found.includes('soun'))throw Error('offlineRenderFailed')}\n      await confirmPreviewPlayback(blob,duration,signal);");
+          patch("    }catch(error){if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');", "    }catch(error){await qaReport('encode-attempt-failed',{mimeType,message:error.message});if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');");
           const end=html.lastIndexOf('</script>');
           if(end<0)throw Error('Missing studio script');
           html=html.slice(0,end)+`
@@ -116,7 +135,6 @@ jobs:
               video.src=url;await metadata;
               await qaReport('tracks',{name,width:video.videoWidth,height:video.videoHeight,audioTracks:video.audioTracks?.length??null});
               qaCheck(video.videoWidth>0&&video.videoHeight>0,'MP4 has no visual frames');
-              qaCheck(!video.audioTracks||video.audioTracks.length>0,'MP4 has no audio track');
               qaCheck(Math.abs(video.duration-project.targetSeconds)<.75,'Unexpected duration '+video.duration);
               const ended=waitEvent('ended',Math.ceil((video.duration+15)*1000));
               await video.play();await ended;
