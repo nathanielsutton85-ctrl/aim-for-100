@@ -48,6 +48,14 @@ jobs:
           const studio='web-app/qa-studio/index.html';
           let html=readFileSync(studio,'utf8');
           html=html.replace('runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{','runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{');
+          const patch=(from,to)=>{if(html.split(from).length!==2)throw Error('Expected one renderer anchor: '+from);html=html.replace(from,to)};
+          patch("function capturePreviewVideo(project,signal,onProgress,canvas,ctx,narration,pages,duration,mimeType){","async function capturePreviewVideo(project,signal,onProgress,canvas,ctx,narration,pages,duration,mimeType){");
+          patch("  const stream=canvas.captureStream(videoFps);","  const stream=canvas.captureStream(videoFps);\n  const capturedVideo=stream.getVideoTracks()[0];\n  if(!capturedVideo){stream.getTracks().forEach(track=>track.stop());source.disconnect();throw Error('browserVideoUnavailable')}\n  const safariCanvas=/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent)&&!canvas.isConnected;\n  const previousStyle=canvas.style.cssText;\n  const detachPreview=()=>{if(safariCanvas){canvas.remove();canvas.style.cssText=previousStyle}};\n  if(safariCanvas){\n    canvas.style.cssText='position:fixed;bottom:12px;right:12px;width:160px;height:90px;z-index:20;pointer-events:none';document.body.append(canvas);\n    for(let i=0;i<3;i++){await new Promise(requestAnimationFrame);drawPreviewFrame(ctx,project,pages[0],0,duration);capturedVideo.requestFrame?.()}\n    await new Promise(requestAnimationFrame);\n    if(signal.aborted){detachPreview();stream.getTracks().forEach(track=>track.stop());source.disconnect();throw Error('cancelled')}\n  }");
+          patch("catch(error){stream.getTracks().forEach(track=>track.stop());source.disconnect();throw error;}","catch(error){detachPreview();stream.getTracks().forEach(track=>track.stop());source.disconnect();throw error;}");
+          patch("      cancelAnimationFrame(raf);\n      document.removeEventListener('visibilitychange',visibility);","      cancelAnimationFrame(raf);\n      detachPreview();\n      document.removeEventListener('visibilitychange',visibility);");
+          patch("    let lastSecond;","    let lastSecond;let lastRequestedFrame=-1;");
+          patch("        drawPreviewFrame(ctx,project,page,elapsed,duration);","        drawPreviewFrame(ctx,project,page,elapsed,duration);\n        if(safariCanvas){const frameNumber=Math.floor(elapsed*videoFps);if(frameNumber!==lastRequestedFrame){lastRequestedFrame=frameNumber;capturedVideo.requestFrame?.()}}");
+          patch("    video.onloadedmetadata=()=>{\n      if(!Number.isFinite(video.duration)","    video.onloadedmetadata=()=>{\n      if(!video.videoWidth||!video.videoHeight||(video.audioTracks&&video.audioTracks.length===0)){finish(Error('offlineRenderFailed'));return;}\n      if(!Number.isFinite(video.duration)");
           const end=html.lastIndexOf('</script>');
           if(end<0)throw Error('Missing studio script');
           html=html.slice(0,end)+`
@@ -106,6 +114,9 @@ jobs:
             try{
               const metadata=waitEvent('loadedmetadata',15000);
               video.src=url;await metadata;
+              await qaReport('tracks',{name,width:video.videoWidth,height:video.videoHeight,audioTracks:video.audioTracks?.length??null});
+              qaCheck(video.videoWidth>0&&video.videoHeight>0,'MP4 has no visual frames');
+              qaCheck(!video.audioTracks||video.audioTracks.length>0,'MP4 has no audio track');
               qaCheck(Math.abs(video.duration-project.targetSeconds)<.75,'Unexpected duration '+video.duration);
               const ended=waitEvent('ended',Math.ceil((video.duration+15)*1000));
               await video.play();await ended;
@@ -277,10 +288,11 @@ jobs:
           }
           for name in ["en20", "he30"] {
             let asset=AVURLAsset(url: URL(fileURLWithPath: name+".mp4"))
-            let videos=asset.tracks(withMediaType:.video)
-            let audios=asset.tracks(withMediaType:.audio)
+            let videos=try await asset.loadTracks(withMediaType:.video)
+            let audios=try await asset.loadTracks(withMediaType:.audio)
+            print("Tracks for "+name+": video "+String(videos.count)+", audio "+String(audios.count))
             require(!videos.isEmpty && !audios.isEmpty, name+" missing audio or video track")
-            let duration=CMTimeGetSeconds(asset.duration)
+            let duration=CMTimeGetSeconds(try await asset.load(.duration))
             require(abs(duration-(name == "en20" ? 20 : 30)) < 0.75, name+" incorrect duration")
             let reader=try AVAssetReader(asset:asset)
             let output=AVAssetReaderTrackOutput(track:audios[0],outputSettings:[AVFormatIDKey:kAudioFormatLinearPCM,AVLinearPCMBitDepthKey:16,AVLinearPCMIsFloatKey:false,AVLinearPCMIsBigEndianKey:false,AVLinearPCMIsNonInterleaved:false])
