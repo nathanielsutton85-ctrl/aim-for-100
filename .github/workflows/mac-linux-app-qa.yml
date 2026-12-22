@@ -38,11 +38,12 @@ jobs:
           source=source.replace("'Edge debugger did not start.');","'Chrome debugger did not start.',45000);");
           source=source.replace("'--disable-background-networking'","'--disable-background-networking','--enable-devtools-pwa-handler'");
           source=source.replace("    const {targetId}=await call('PWA.launch'","    const installedState=await call('PWA.getOsAppState',{manifestId},control);\n    console.log('Chrome registered the installed web app:',JSON.stringify({manifestId,installedState}));\n    const {targetId}=await call('PWA.launch'");
-          source=source.replace('?110000:45000;', '?110000:150000;');
+          source=source.replace('?110000:45000;', '?250000:150000;');
           source=source.replace("    video.currentTime=19.5;\n    await new Promise(resolve=>video.addEventListener('seeked',resolve,{once:true}));","    video.pause();\n    const seeked=new Promise(resolve=>video.addEventListener('seeked',resolve,{once:true}));\n    video.currentTime=19.5;\n    await seeked;");
           source=source.replace("    const blob=await recordPreviewVideo(project,new AbortController().signal,()=>{},()=>{});","    window.qaPhase='render';\n    const blob=await recordPreviewVideo(project,new AbortController().signal,()=>{},()=>{});\n    window.qaPhase='playback';");
           source=source.replace("  const movie=await evalJs('runQaRender()');","  const movie=await evalJs('runQaRender()').catch(async error=>{\n    console.error('Last browser phase:',await evalJs('window.qaPhase').catch(()=>null));\n    throw error;\n  });");
           source=source.replace("      return targets.find(target=>target.id===targetId);\n    },'The installed app window did not open.');","      return targets.find(target=>target.type==='page' && target.id===targetId) || targets.find(target=>target.type==='page' && target.id!==tab.id && target.url.startsWith(base));\n    },'The installed app window did not open.',30000);\n    console.log('Connected to the installed app page:',JSON.stringify({targetId,pageId:appTab.id,url:appTab.url}));");
+          source=source.replace("    const setup=await evalJs('runQaSetup()');","    let lastProgress='';\n    const progressTimer=setInterval(async()=>{\n      try {\n        const status=JSON.stringify(await evalJs('window.qaSetupProgress || null'));\n        if(status!==lastProgress){console.log('Voice setup download progress:',status);lastProgress=status;}\n      } catch {}\n    },10000);\n    let setup;\n    try {setup=await evalJs('runQaSetup()');} finally {clearInterval(progressTimer);}");
           writeFileSync(path,source);
           QA_PATCH
           node --check web-app/qa-native.mjs
