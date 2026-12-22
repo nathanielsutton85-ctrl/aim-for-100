@@ -50,6 +50,10 @@ jobs:
             ''
           ].join('\n')+source.slice(blockEnd);
           source=source.replace("'--user-data-dir='+profile,base","'--user-data-dir='+profile,native?'--app='+base:base");
+          source=source.replace('?110000:45000;', '?110000:150000;');
+          source=source.replace("    video.currentTime=19.5;\n    await new Promise(resolve=>video.addEventListener('seeked',resolve,{once:true}));","    video.pause();\n    const seeked=new Promise(resolve=>video.addEventListener('seeked',resolve,{once:true}));\n    video.currentTime=19.5;\n    await seeked;");
+          source=source.replace("    const blob=await recordPreviewVideo(project,new AbortController().signal,()=>{},()=>{});","    window.qaPhase='render';\n    const blob=await recordPreviewVideo(project,new AbortController().signal,()=>{},()=>{});\n    window.qaPhase='playback';");
+          source=source.replace("  const movie=await evalJs('runQaRender()');","  const movie=await evalJs('runQaRender()').catch(async error=>{\n    console.error('Last browser phase:',await evalJs('window.qaPhase').catch(()=>null));\n    throw error;\n  });");
           writeFileSync(path,source);
           QA_PATCH
           node --check web-app/qa-native.mjs
