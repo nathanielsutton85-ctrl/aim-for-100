@@ -253,7 +253,7 @@ jobs:
             sleep 1
           done
           grep -q 'QA:render-ready:' safari-qa.log
-          grep -q 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' safari-qa.log
+          grep -Fq 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' safari-qa.log
           open "$app"
           sleep 1
           osascript -e 'tell application "System Events" to key code 36'
