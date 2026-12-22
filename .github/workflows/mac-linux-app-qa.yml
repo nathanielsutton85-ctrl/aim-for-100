@@ -25,6 +25,16 @@ jobs:
       - name: Extract QA source and verify website routes
         run: |
           unzip -o mac-linux-qa-source.zip
+          node --input-type=module <<'QA_PATCH'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='web-app/qa-native.mjs';
+          let source=readFileSync(path,'utf8');
+          if(!source.includes('const control=await connect(version.webSocketDebuggerUrl);')) throw Error('Expected QA harness');
+          source=source.replace('const control=await connect(version.webSocketDebuggerUrl);','const control=ws;');
+          source=source.replace('    ws.close();','');
+          source=source.replace('    const {targetId}=await call(\'PWA.launch\',{manifestId},control);','    await call(\'PWA.changeAppUserSettings\',{manifestId,displayMode:\'standalone\'},control);\n    const {targetId}=await call(\'PWA.launch\',{manifestId},control);');
+          writeFileSync(path,source);
+          QA_PATCH
           node --test
       - name: Install and render a narrated lesson
         shell: bash
