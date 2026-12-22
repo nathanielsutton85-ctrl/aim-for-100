@@ -33,6 +33,9 @@ jobs:
           source=source.replace('const control=await connect(version.webSocketDebuggerUrl);','const control=ws;');
           source=source.replace('    ws.close();','');
           source=source.replace('    const {targetId}=await call(\'PWA.launch\',{manifestId},control);','    await call(\'PWA.changeAppUserSettings\',{manifestId,displayMode:\'standalone\'},control);\n    const {targetId}=await call(\'PWA.launch\',{manifestId},control);');
+          source=source.replace("'--disable-gpu','--user-data-dir='","'--disable-gpu','--disable-dev-shm-usage','--user-data-dir='");
+          source=source.replace("stdio:'ignore'","stdio:['ignore','ignore','inherit']");
+          source=source.replace("'Edge debugger did not start.');","'Chrome debugger did not start.',45000);");
           writeFileSync(path,source);
           QA_PATCH
           node --test
