@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     steps:
@@ -241,7 +241,7 @@ jobs:
                   renderAudio??=new AudioContext();
                   const unlocking=renderAudio.resume();
                   await Promise.race([unlocking,new Promise((_,reject)=>setTimeout(()=>reject(Error("Safari audio unlock timed out")),5000))]);
-                  const cases=[{"lang":"ar","title":"الأرض والشمس","mode":"aes1","targetSeconds":20,"scenes":[{"template":"diagram","title":"ضوء الشمس","visual":"ضوء الشمس","items":["الأرض","الشمس"],"narration":"تدور الأرض حول الشمس."},{"template":"timeline","title":"الفصول","visual":"الفصول","items":["الربيع","الصيف"],"narration":"تتغير الفصول خلال السنة."}]}];
+                  const cases=[{"lang":"en","title":"Earth and its seasons","mode":"aes1","targetSeconds":20,"scenes":[{"template":"diagram","title":"Sunlight","visual":"Sunlight","items":["Earth","Sun"],"narration":"Earth travels around the Sun."},{"template":"timeline","title":"The year","visual":"The year","items":["Spring","Summer"],"narration":"The seasons change as Earth travels."}]},{"lang":"he","title":"כדור הארץ ועונות השנה","mode":"agrentum1","targetSeconds":30,"scenes":[{"template":"diagram","title":"השמש","visual":"השמש","items":["כדור הארץ","השמש"],"narration":"כדור הארץ מקיף את השמש במשך שנה."},{"template":"timeline","title":"עונות השנה","visual":"עונות השנה","items":["אביב","קיץ"],"narration":"נטיית כדור הארץ גורמת לשינויים בעונות השנה."}]},{"lang":"fr","title":"Le système solaire","mode":"aurum2","targetSeconds":109,"scenes":[{"template":"diagram","title":"Les planètes","visual":"Les planètes","items":["Les planètes","Le Soleil"],"narration":"Le Soleil est une étoile au centre de notre système solaire. Les huit planètes tournent autour de lui, chacune sur sa propre trajectoire."},{"template":"timeline","title":"La gravité","visual":"La gravité","items":["La gravité","Le Soleil"],"narration":"La gravité attire les planètes vers le Soleil. En même temps, elles avancent sur leur trajectoire. Ces deux effets produisent une orbite."},{"template":"comparison","title":"La Terre","visual":"La Terre","items":["La Terre","Le Soleil"],"narration":"La Terre tourne sur elle-même en environ vingt-quatre heures. Cette rotation explique pourquoi le jour et la nuit alternent."},{"template":"worked","title":"Une année","visual":"Une année","items":["Une année","Le Soleil"],"narration":"La Terre effectue une révolution autour du Soleil en environ trois cent soixante-cinq jours. Cette durée correspond à une année."},{"template":"diagram","title":"Les saisons","visual":"Les saisons","items":["Les saisons","Le Soleil"],"narration":"L’axe de rotation de la Terre est incliné. Lorsque notre hémisphère reçoit davantage de lumière directe, les journées s’allongent et les températures augmentent."},{"template":"timeline","title":"Les deux hémisphères","visual":"Les deux hémisphères","items":["Les deux hémisphères","Le Soleil"],"narration":"Lorsque le nord connaît l’été, le sud connaît l’hiver. Ce phénomène dépend surtout de l’inclinaison terrestre, et non de la distance au Soleil."},{"template":"comparison","title":"À retenir","visual":"À retenir","items":["À retenir","Le Soleil"],"narration":"La rotation produit le jour et la nuit. La révolution définit l’année, et l’inclinaison de la Terre explique les saisons."}]},{"lang":"ar","title":"المجموعة الشمسية","mode":"aurum4","targetSeconds":240,"scenes":[{"template":"diagram","title":"المجموعة الشمسية","visual":"المجموعة الشمسية","items":["المجموعة الشمسية","الشمس"],"narration":"تتكون المجموعة الشمسية من الشمس والكواكب والأقمار وأجسام صغيرة كثيرة. تدور الأرض حول الشمس مع سبعة كواكب أخرى، وتختلف هذه الكواكب في أحجامها وتركيبها."},{"template":"timeline","title":"الشمس","visual":"الشمس","items":["الشمس","الشمس"],"narration":"الشمس نجم كبير يطلق الضوء والحرارة. تصل طاقتها إلى الأرض فتساعد على نمو النباتات، وتؤثر في الطقس، وتوفر الضوء الذي نراه خلال النهار."},{"template":"comparison","title":"الجاذبية","visual":"الجاذبية","items":["الجاذبية","الشمس"],"narration":"تجذب جاذبية الشمس الكواكب نحوها، ولكن الكواكب تتحرك أيضاً إلى الأمام. يجتمع تأثير الحركة والجاذبية لتتبع الكواكب مسارات منحنية تسمى المدارات حول الشمس."},{"template":"worked","title":"عطارد","visual":"عطارد","items":["عطارد","الشمس"],"narration":"عطارد هو أقرب كوكب إلى الشمس. سطحه صخري وفيه حفر كثيرة. ليس له غلاف جوي كثيف يحافظ على درجة حرارته، لذلك تتغير الحرارة كثيراً."},{"template":"diagram","title":"الزهرة","visual":"الزهرة","items":["الزهرة","الشمس"],"narration":"الزهرة هو ثاني كوكب من حيث القرب من الشمس. غلافه الجوي الكثيف يحبس الحرارة، ولهذا يكون سطحه أكثر سخونة من سطح عطارد في المتوسط."},{"template":"timeline","title":"الأرض","visual":"الأرض","items":["الأرض","الشمس"],"narration":"الأرض كوكب صخري توجد على سطحه مياه سائلة بكثرة. تدور حول نفسها مرة تقريباً كل يوم، وتستغرق رحلتها حول الشمس نحو سنة كاملة."},{"template":"comparison","title":"الفصول","visual":"الفصول","items":["الفصول","الشمس"],"narration":"يميل محور الأرض أثناء دورانها حول الشمس. عندما يتجه نصف الكرة الشمالي نحو الشمس، يحصل على ضوء مباشر أكثر وتطول الأيام، فيحل فصل الصيف هناك."},{"template":"worked","title":"المريخ","visual":"المريخ","items":["المريخ","الشمس"],"narration":"المريخ كوكب صخري أصغر من الأرض. يبدو محمراً بسبب أكاسيد الحديد في تربته. ترسل المركبات الفضائية لدراسة سطحه والبحث عن آثار المياه القديمة."},{"template":"diagram","title":"المشتري","visual":"المشتري","items":["المشتري","الشمس"],"narration":"المشتري أكبر كواكب المجموعة الشمسية. يتكون أساساً من الهيدروجين والهيليوم، وله غلاف جوي واسع وعواصف قوية وأقمار كثيرة تدور حوله في مدارات مختلفة."},{"template":"timeline","title":"زحل","visual":"زحل","items":["زحل","الشمس"],"narration":"زحل كوكب عملاق مشهور بحلقاته الواسعة. تتكون الحلقات من قطع كثيرة من الجليد والصخور، وهي تدور حول الكوكب وليست قرصاً صلباً واحداً."},{"template":"comparison","title":"أورانوس ونبتون","visual":"أورانوس ونبتون","items":["أورانوس ونبتون","الشمس"],"narration":"أورانوس ونبتون عملاقان جليديان بعيدان عن الشمس. يتميزان بدرجات حرارة منخفضة وغلاف جوي كثيف، وتحتاج المركبات الفضائية إلى وقت طويل للوصول إليهما."},{"template":"worked","title":"خلاصة الدرس","visual":"خلاصة الدرس","items":["خلاصة الدرس","الشمس"],"narration":"نعرف الآن أن الشمس نجم وأن الكواكب تدور حولها بسبب الجاذبية وحركتها. تختلف الكواكب الصخرية عن الكواكب العملاقة، وتساعدنا المقارنة على فهم المجموعة الشمسية."}]}];
                   for(const mode of modes){qaCheck(requestedSeconds(mode.seconds,mode)===mode.seconds,'Mode maximum rejected');let rejected=false;try{requestedSeconds(mode.seconds+1,mode)}catch(error){rejected=true}qaCheck(rejected,'Above-mode duration accepted');}
                   await qaReport('duration-boundaries',modes.map(mode=>mode.seconds));
                   for(const project of cases){const mode=modes.find(item=>item.id===project.mode);qaCheck(requestedSeconds(project.targetSeconds,mode)===project.targetSeconds,'Valid duration rejected');await qaMovie(project,project.lang+project.targetSeconds);}
@@ -313,7 +313,7 @@ jobs:
           app.server.removeAllListeners('request');
           app.server.on('request',async(req,res)=>{
             const url=new URL(req.url,base);
-            if(req.method==='POST'&&url.pathname==='/__qa_video'&&['ar20'].includes(url.searchParams.get('name'))){
+            if(req.method==='POST'&&url.pathname==='/__qa_video'&&['en20','he30','fr109','ar240'].includes(url.searchParams.get('name'))){
               const chunks=[];let count=0;
               for await(const chunk of req){count+=chunk.length;if(count>100000000){res.writeHead(413);res.end();return;}chunks.push(chunk)}
               writeFileSync(url.searchParams.get('name')+'.mp4',Buffer.concat(chunks));res.writeHead(200);res.end('ok');return;
@@ -444,14 +444,14 @@ jobs:
           func require(_ condition: Bool, _ reason: String) {
             if !condition { fputs("FAIL: "+reason+"\n", stderr); exit(1) }
           }
-          for name in ["ar20"] {
+          for name in ["en20", "he30", "fr109", "ar240"] {
             let asset=AVURLAsset(url: URL(fileURLWithPath: name+".mp4"))
             let videos=try await asset.loadTracks(withMediaType:.video)
             let audios=try await asset.loadTracks(withMediaType:.audio)
             print("Tracks for "+name+": video "+String(videos.count)+", audio "+String(audios.count))
             require(!videos.isEmpty && !audios.isEmpty, name+" missing audio or video track")
             let duration=CMTimeGetSeconds(try await asset.load(.duration))
-            require(abs(duration-20) < 0.75, name+" incorrect duration")
+            require(abs(duration-Double(name.dropFirst(2))!) < 0.75, name+" incorrect duration")
             let reader=try AVAssetReader(asset:asset)
             let output=AVAssetReaderTrackOutput(track:audios[0],outputSettings:[AVFormatIDKey:kAudioFormatLinearPCM,AVLinearPCMBitDepthKey:16,AVLinearPCMIsFloatKey:false,AVLinearPCMIsBigEndianKey:false,AVLinearPCMIsNonInterleaved:false])
             require(reader.canAdd(output),name+" cannot decode audio")
@@ -477,6 +477,6 @@ jobs:
           }
           SWIFT
           swift verify-media.swift
-          echo 'PASS: native browser codec and ClArTTS Arabic neural voice 20-second MP4 played fully, sought both directions and contained non-silent decoded audio.'
+          echo 'PASS: native browser codec and all four languages 20/30/109/240-second neural MP4s played fully, sought both directions and contained non-silent decoded audio.'
 
 
