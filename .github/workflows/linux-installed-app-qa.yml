@@ -330,6 +330,10 @@ jobs:
         run: |
           set -euo pipefail
           command -v google-chrome
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
           command -v ffmpeg
           command -v ffprobe
           command -v xvfb-run
