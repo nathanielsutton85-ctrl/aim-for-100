@@ -38,7 +38,18 @@ jobs:
           const matrix=cat(u32(65536),u32(0),u32(0),u32(0),u32(65536),u32(0),u32(0),u32(0),u32(1073741824));
           const dref=()=>box('dinf',full('dref',0,u32(1),full('url ',1)));
           const desc=(tag,data)=>{if(data.length>=128)throw Error('Descriptor too large');return cat(U8(tag,0x80,0x80,0x80,data.length),data)};
+          // Safari may expose the full MPEG-4 ES descriptor rather than the raw ASC.
+          export function normalizeAacConfig(config){
+            if(config?.[0]===0x11&&config[1]===0x88)return config;
+            const read=(at,limit)=>{if(at>=limit)throw Error('Missing AAC descriptor');const tag=config[at++];let n=0,done=false;for(let i=0;i<4;i++){if(at>=limit)throw Error('Truncated AAC descriptor');const b=config[at++];n=n*128+(b&127);if(!(b&128)){done=true;break}}if(!done||at+n>limit)throw Error('Invalid AAC descriptor length');return {tag,start:at,end:at+n}};
+            const es=read(0,config.length);if(es.tag!==3||es.end!==config.length||es.end-es.start<3)throw Error('Unsupported AAC configuration');
+            const flags=config[es.start+2];let at=es.start+3;if(flags&128)at+=2;if(flags&64){if(at>=es.end)throw Error('Invalid AAC URL');at+=1+config[at]}if(flags&32)at+=2;
+            const dc=read(at,es.end);if(dc.tag!==4||dc.end-dc.start<13||config[dc.start]!==0x40)throw Error('Invalid AAC decoder descriptor');
+            const asc=read(dc.start+13,dc.end);if(asc.tag!==5||asc.end-asc.start<2||config[asc.start]!==0x11||config[asc.start+1]!==0x88)throw Error('Unexpected AAC format: expected 48 kHz mono AAC-LC');
+            return config.slice(asc.start,asc.end);
+          }
           function audioEntry(rate,config){
+            config=normalizeAacConfig(config);
             const es=desc(3,cat(u16(2),U8(0),desc(4,cat(U8(0x40,0x15,0,16,0),u32(128000),u32(128000),desc(5,config))),desc(6,U8(2))));
             return box('mp4a',Z(6),u16(1),Z(8),u16(1),u16(16),Z(4),u32(rate*65536),full('esds',0,es));
           }
