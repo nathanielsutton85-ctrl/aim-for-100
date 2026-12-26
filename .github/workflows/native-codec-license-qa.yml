@@ -37,9 +37,9 @@ jobs:
           const full=(type,flags,...parts)=>box(type,Z(1),num(flags,3),...parts);
           const matrix=cat(u32(65536),u32(0),u32(0),u32(0),u32(65536),u32(0),u32(0),u32(0),u32(1073741824));
           const dref=()=>box('dinf',full('dref',0,u32(1),full('url ',1)));
-          const desc=(tag,data)=>{if(data.length>=128)throw Error('Descriptor too large');return cat(U8(tag,data.length),data)};
+          const desc=(tag,data)=>{if(data.length>=128)throw Error('Descriptor too large');return cat(U8(tag,0x80,0x80,0x80,data.length),data)};
           function audioEntry(rate,config){
-            const es=desc(3,cat(u16(2),U8(0),desc(4,cat(U8(0x40,0x15,0,0,0),u32(128000),u32(128000),desc(5,config))),desc(6,U8(2))));
+            const es=desc(3,cat(u16(2),U8(0),desc(4,cat(U8(0x40,0x15,0,16,0),u32(128000),u32(128000),desc(5,config))),desc(6,U8(2))));
             return box('mp4a',Z(6),u16(1),Z(8),u16(1),u16(16),Z(4),u32(rate*65536),full('esds',0,es));
           }
           function videoEntry(width,height,config){
@@ -109,7 +109,9 @@ jobs:
               for(let i=0;i<video.length;i++){const expected=Math.round(i*1000000/fps);if(Math.abs(video[i].timestamp-expected)>2)throw Error('Unexpected video timestamp');video[i].duration=Math.round(Math.min(duration,(i+1)/fps)*1000000)-expected;}
               for(let i=0;i<audio.length;i++){const d=i+1<audio.length?audio[i+1].timestamp-audio[i].timestamp:audio[i].duration||1024*1000000/ac.sampleRate;audio[i].duration=Math.round(d*ac.sampleRate/1000000);if(audio[i].duration<1||audio[i].duration>2048)throw Error('Unexpected AAC packet duration')}
               const actual=audio.reduce((n,s)=>n+s.duration,0)/ac.sampleRate;if(Math.abs(actual-duration)>.15)throw Error('Native audio duration mismatch');
+              await qaReport('native-aac-config',{audioConfig:Array.from(audioConfig||[]),packets:audio.length,first:audio[0].duration,last:audio.at(-1).duration});
               const blob=muxNativeMp4({video,audio,videoConfig,audioConfig,width:canvas.width,height:canvas.height,sampleRate:ac.sampleRate});
+              const audioCheck=new (window.AudioContext||window.webkitAudioContext)();try{const decoded=await audioCheck.decodeAudioData(await blob.arrayBuffer());if(Math.abs(decoded.duration-duration)>.2)throw Error('Native MP4 audio decode duration mismatch');const decodedSamples=decoded.getChannelData(0);let peak=0;for(let i=0;i<decodedSamples.length;i++)peak=Math.max(peak,Math.abs(decodedSamples[i]));if(peak<.005)throw Error('Native MP4 decoded audio is silent');}finally{await audioCheck.close()}
               const tracks=await previewMp4Tracks(blob);if(!tracks.includes('vide')||!tracks.includes('soun'))throw Error('Native encoder missing tracks');await confirmPreviewPlayback(blob,duration,signal);return blob;
             }finally{signal.removeEventListener('abort',abort);abort();canvas.remove()}
           }
