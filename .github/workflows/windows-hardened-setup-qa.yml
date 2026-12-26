@@ -1,0 +1,345 @@
+name: Windows hardened setup QA
+on:
+  push:
+    branches: [codex/windows-first-launch-qa]
+    paths: [".github/workflows/windows-hardened-setup-qa.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  first-launch:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - name: Download and verify both dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('aim-first-launch-' + [guid]::NewGuid().ToString('N'))
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'AimFirstLaunchCheck.exe'
+          $setupFile=Join-Path $env:RUNNER_TEMP 'AimSetup.cs'
+          $checkFile=Join-Path $env:RUNNER_TEMP 'AimFirstLaunchCheck.cs'
+          @'
+          using System;
+          using System.ComponentModel;
+          using System.IO;
+          using System.IO.Compression;
+          using System.Net;
+          using System.Security.Cryptography;
+          using System.Threading;
+          using System.Windows.Forms;
+          
+          internal static class Setup
+          {
+              internal const string ModelName = "Qwen3-0.6B-Q8_0.gguf";
+              private const string ModelUrl = "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/" + ModelName;
+              private const string ModelDigest = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031";
+              private const long ModelBytes = 639446688;
+              private const string BlenderUrl = "https://download.blender.org/release/Blender5.3/";
+              private const string Receipt = ".aim-100-verified";
+              private const string ExeReceipt = ".aim-100-verified-exe";
+              private const string X64ExecutableDigest = "6670c69fbb562c0fd1fae1e35f5413a90781cdf7d44af151ee4c9c3b82a38174";
+              private const long X64ExecutableBytes = 127347160;
+          
+              internal static string Dependencies
+              {
+                  get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aim for 100", "Dependencies"); }
+              }
+          
+              private static bool Arm64
+              {
+                  get { return string.Equals(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ??
+                      Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"), "ARM64", StringComparison.OrdinalIgnoreCase); }
+              }
+              private static string BlenderFolder { get { return "blender-5.3.0-windows-" + (Arm64 ? "arm64" : "x64"); } }
+              private static string BlenderDigest { get { return Arm64
+                  ? "c2e2ec602356fe2a33325538dc58c5a0c0ae068dfd0b3874d65de933df918452"
+                  : "3ac567a63d59d9934f7b9213bfb27ba05760e1fb366f8f55c381573ec3eabfa8"; } }
+          
+              internal static string ModelPath(string root) { return Path.Combine(root, ModelName); }
+              internal static string BlenderPath(string root) { return Path.Combine(root, BlenderFolder, "blender.exe"); }
+          
+              private static bool ModelReady(string root)
+              {
+                  var model = new FileInfo(ModelPath(root));
+                  return model.Exists && model.Length == ModelBytes && ReceiptMatches(model.FullName + Receipt, ModelDigest) &&
+                      Matches(model.FullName, ModelBytes, ModelDigest);
+              }
+              private static bool BlenderReady(string root)
+              {
+                  string exe = BlenderPath(root);
+                  if (!File.Exists(exe) || !ReceiptMatches(Path.Combine(root, BlenderFolder, Receipt), BlenderDigest)) return false;
+                  // x64 is pinned independently from the verified official archive.
+                  if (!Arm64) return Matches(exe, X64ExecutableBytes, X64ExecutableDigest);
+                  // ARM64 recorded-from-verified-archive check detects accidental changes;
+                  // a local same-user attacker could modify both receipt and executable.
+                  string path = Path.Combine(root, BlenderFolder, ExeReceipt);
+                  if (!File.Exists(path)) return false;
+                  string digest = File.ReadAllText(path);
+                  return digest.Length == 64 && Digest(exe) == digest;
+              }
+              private static bool ReceiptMatches(string path, string digest)
+              {
+                  return File.Exists(path) && File.ReadAllText(path) == digest;
+              }
+          
+              internal static bool Ensure()
+              {
+                  string root = Dependencies;
+                  if (ModelReady(root) && BlenderReady(root)) return true;
+                  string size = !ModelReady(root) && !BlenderReady(root) ? "about 1 GB" : "up to 639 MB";
+                  if (MessageBox.Show("Start the one-time download (" + size + ")?", "Free gift from us",
+                          MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return false;
+          
+                  using (var form = new Form { Text = "Aim for 100 setup", Width = 450, Height = 145, StartPosition = FormStartPosition.CenterScreen, MaximizeBox = false, MinimizeBox = false })
+                  using (var cancel = new CancellationTokenSource())
+                  using (var worker = new BackgroundWorker { WorkerReportsProgress = true })
+                  {
+                      var label = new Label { Left = 16, Top = 12, Width = 404, Text = "Preparing your free gift…" };
+                      var bar = new ProgressBar { Left = 16, Top = 38, Width = 404 };
+                      var button = new Button { Left = 344, Top = 70, Width = 76, Text = "Cancel" };
+                      form.Controls.AddRange(new Control[] { label, bar, button });
+                      bool complete = false;
+                      Exception error = null;
+                      Action stop = () => { cancel.Cancel(); button.Enabled = false; label.Text = "Canceling setup…"; };
+                      button.Click += delegate { stop(); };
+                      form.FormClosing += (sender, args) => { if (!complete) { args.Cancel = true; stop(); } };
+                      worker.ProgressChanged += (sender, args) => {
+                          if (cancel.IsCancellationRequested) return;
+                          bar.Value = args.ProgressPercentage;
+                          label.Text = (string)args.UserState;
+                      };
+                      worker.DoWork += delegate {
+                          Prepare(root, (percent, message) => worker.ReportProgress(percent, message), cancel.Token);
+                      };
+                      worker.RunWorkerCompleted += (sender, args) => { error = args.Error; complete = true; form.Close(); };
+                      form.Shown += delegate { worker.RunWorkerAsync(); };
+                      form.ShowDialog();
+                      if (cancel.IsCancellationRequested) return false;
+                      if (error != null) throw new IOException("Setup could not finish. Check your connection and available storage, then reopen Aim for 100.\n\n" + error.Message, error);
+                      return ModelReady(root) && BlenderReady(root);
+                  }
+              }
+          
+              internal static void Prepare(string root, Action<int, string> progress, CancellationToken cancel)
+              {
+                  Directory.CreateDirectory(root);
+                  using (var setupLock = new FileStream(Path.Combine(root, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                  {
+                      Install(root, progress, cancel);
+                  }
+                  if (!ModelReady(root) || !BlenderReady(root)) throw new IOException("The required components were not prepared.");
+              }
+          
+              private static void Install(string root, Action<int, string> progress, CancellationToken cancel)
+              {
+                  if (!ModelReady(root))
+                  {
+                      string model = ModelPath(root);
+                      string staged = model + ".part";
+                      try
+                      {
+                          if (!Matches(model, ModelBytes, ModelDigest))
+                          {
+                              Download(ModelUrl, staged, ModelBytes, ModelDigest, cancel, p => progress(p, "Downloading your free gift (1 of 2)…"));
+                              if (File.Exists(model)) File.Replace(staged, model, null);
+                              else File.Move(staged, model);
+                          }
+                          File.WriteAllText(model + Receipt, ModelDigest);
+                      }
+                      finally { File.Delete(staged); }
+                  }
+                  if (BlenderReady(root)) return;
+                  string archive = Path.Combine(root, BlenderFolder + ".zip.part");
+                  string stage = Path.Combine(root, "unpack");
+                  string destination = Path.Combine(root, BlenderFolder);
+                  try
+                  {
+                      // The setup lock protects this directory, including after an interrupted installation.
+                      if (Directory.Exists(stage)) Directory.Delete(stage, true);
+                      Download(BlenderUrl + BlenderFolder + ".zip", archive, Arm64 ? 302503373 : 425299259, BlenderDigest, cancel,
+                          p => progress(p * 9 / 10, "Downloading your free gift (2 of 2)…"));
+                      progress(90, "Finishing setup…");
+                      Extract(archive, stage, BlenderFolder, cancel);
+                      string staged = Path.Combine(stage, BlenderFolder);
+                      string exe = Path.Combine(staged, "blender.exe");
+                      if (!File.Exists(exe)) throw new IOException("The renderer executable is missing.");
+                      if (!Arm64 && !Matches(exe, X64ExecutableBytes, X64ExecutableDigest))
+                          throw new IOException("The renderer executable failed its pinned SHA-256 check.");
+                      File.WriteAllText(Path.Combine(staged, ExeReceipt), Digest(exe));
+                      File.WriteAllText(Path.Combine(staged, Receipt), BlenderDigest);
+                      if (Directory.Exists(destination))
+                      {
+                          // Use a separate directory when replacing an incomplete earlier setup.
+                          Directory.Move(destination, Path.Combine(root, "previous-" + Guid.NewGuid().ToString("N")));
+                      }
+                      Directory.Move(staged, destination);
+                      progress(100, "Setup complete");
+                  }
+                  finally
+                  {
+                      File.Delete(archive);
+                      if (Directory.Exists(stage)) Directory.Delete(stage, true);
+                  }
+              }
+          
+              internal static void Download(string url, string target, long size, string digest, CancellationToken cancel, Action<int> progress)
+              {
+                  File.Delete(target);
+                  try
+                  {
+                      ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                      var request = (HttpWebRequest)WebRequest.Create(url);
+                      Uri proxy;
+                      if (Uri.TryCreate(Environment.GetEnvironmentVariable("HTTPS_PROXY"), UriKind.Absolute, out proxy) &&
+                          (proxy.Scheme == "http" || proxy.Scheme == "https") && proxy.UserInfo.Length == 0)
+                          request.Proxy = new WebProxy(proxy);
+                      request.Timeout = 30000;
+                      request.ReadWriteTimeout = 30000;
+                      request.UserAgent = "AimFor100-Setup/1.0";
+                      request.AllowAutoRedirect = true;
+                      using (cancel.Register(request.Abort))
+                      using (var response = (HttpWebResponse)request.GetResponse())
+                      using (var source = response.GetResponseStream())
+                      using (var destination = File.Create(target))
+                      using (var hash = SHA256.Create())
+                      {
+                          if (response.StatusCode != HttpStatusCode.OK || response.ResponseUri.Scheme != "https")
+                              throw new IOException("Unexpected download response.");
+                          byte[] buffer = new byte[128 * 1024];
+                          long read = 0;
+                          int previous = -1;
+                          int count;
+                          while ((count = source.Read(buffer, 0, buffer.Length)) != 0)
+                          {
+                              cancel.ThrowIfCancellationRequested();
+                              read += count;
+                              if (read > size) throw new IOException("The downloaded file has an unexpected size.");
+                              destination.Write(buffer, 0, count);
+                              hash.TransformBlock(buffer, 0, count, buffer, 0);
+                              int current = (int)(read * 100 / size);
+                              if (current != previous) { progress(current); previous = current; }
+                          }
+                          hash.TransformFinalBlock(new byte[0], 0, 0);
+                          if (read != size || Hex(hash.Hash) != digest) throw new IOException("The downloaded file failed its SHA-256 check.");
+                      }
+                  }
+                  catch { File.Delete(target); throw; }
+              }
+          
+              private static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
+          
+              private static string Digest(string file)
+              {
+                  using (var input = File.OpenRead(file))
+                  using (var sha = SHA256.Create())
+                      return Hex(sha.ComputeHash(input));
+              }
+          
+              private static bool Matches(string file, long size, string digest)
+              {
+                  var info = new FileInfo(file);
+                  return info.Exists && info.Length == size && Digest(file) == digest;
+              }
+          
+              internal static void Extract(string archive, string directory, string prefix, CancellationToken cancel)
+              {
+                  string root = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
+                  Directory.CreateDirectory(root);
+                  using (var zip = ZipFile.OpenRead(archive))
+                  {
+                      long expanded = 0;
+                      foreach (var entry in zip.Entries)
+                      {
+                          cancel.ThrowIfCancellationRequested();
+                          expanded += entry.Length;
+                          string name = entry.FullName.Replace('\\', '/');
+                          if (!name.StartsWith(prefix + "/", StringComparison.Ordinal) || name.IndexOf(':') >= 0 || expanded > 4L * 1024 * 1024 * 1024)
+                              throw new IOException("The renderer archive contains an unexpected entry.");
+                          string target = Path.GetFullPath(Path.Combine(root, name));
+                          if (!target.StartsWith(Path.Combine(root, prefix) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                              !target.Equals(Path.Combine(root, prefix), StringComparison.OrdinalIgnoreCase)) throw new IOException("Invalid renderer archive path.");
+                          if (entry.Name.Length == 0) Directory.CreateDirectory(target);
+                          else
+                          {
+                              Directory.CreateDirectory(Path.GetDirectoryName(target));
+                              entry.ExtractToFile(target);
+                          }
+                      }
+                  }
+              }
+          }
+          '@ | Set-Content -LiteralPath $setupFile -Encoding utf8
+          @'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Threading;
+          internal static class FirstLaunchCheck
+          {
+              private static bool Ready(string method, string root)
+              {
+                  return (bool)typeof(Setup).GetMethod(method,System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null,new object[]{root});
+              }
+              private static void TestTamper(string file, Func<bool> ready)
+              {
+                  if (!ready()) throw new IOException("Original file not ready: " + Path.GetFileName(file));
+                  byte original;
+                  using(var stream = new FileStream(file,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+                      stream.Position=stream.Length-1;
+                      original=(byte)stream.ReadByte();
+                      stream.Position=stream.Length-1;stream.WriteByte((byte)(original ^ 1));
+                  }
+                  try { if(ready()) throw new IOException("Same-size tamper accepted: "+Path.GetFileName(file)); }
+                  finally { using(var stream=new FileStream(file,FileMode.Open,FileAccess.Write,FileShare.None)){stream.Position=stream.Length-1;stream.WriteByte(original);} }
+                  if(!ready()) throw new IOException("Restored file rejected: "+Path.GetFileName(file));
+                  Console.WriteLine("PASS: same-size modified bytes rejected, restored bytes accepted: "+Path.GetFileName(file));
+              }
+              public static int Main(string[] args)
+              {
+                  string root = Path.GetFullPath(args[0]);
+                  if (Directory.Exists(root)) throw new IOException("Expected an empty setup directory.");
+                  string last = "";
+                  Setup.Prepare(root, (percent, message) => {
+                      string status = message + " " + percent + "%";
+                      if (percent % 10 == 0 && status != last) { Console.WriteLine(status); last = status; }
+                  }, CancellationToken.None);
+                  Console.WriteLine("First setup downloaded and verified both dependencies.");
+                  if (new FileInfo(Setup.ModelPath(root)).Length != 639446688) throw new IOException("Model size mismatch.");
+                  if (Directory.GetFiles(root, "*.part").Length != 0) throw new IOException("A partial download was left behind.");
+                  Environment.SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:1");
+                  var watch=Stopwatch.StartNew();
+                  Setup.Prepare(root, (percent, message) => { throw new IOException("A verified dependency was downloaded again."); }, CancellationToken.None);
+                  Console.WriteLine("Offline dependency integrity check took "+watch.Elapsed.TotalSeconds+" seconds.");
+                  TestTamper(Setup.ModelPath(root),()=>Ready("ModelReady",root));
+                  TestTamper(Setup.BlenderPath(root),()=>Ready("BlenderReady",root));
+                  Console.WriteLine("Second setup reused both dependencies while outbound setup HTTPS was unavailable.");
+                  var settings = new ProcessStartInfo(Setup.BlenderPath(root),
+                      "--background --factory-startup --disable-autoexec --python-exit-code 11 --python-expr \"import bpy; assert bpy.app.version[:2] == (5, 3); print('AIM_RENDERER_READY')\"");
+                  settings.UseShellExecute = false;
+                  settings.CreateNoWindow = true;
+                  using (var process = Process.Start(settings)) {
+                      if (!process.WaitForExit(120000)) { process.Kill(); throw new IOException("Installed renderer did not start."); }
+                      if (process.ExitCode != 0) throw new IOException("Installed renderer failed: " + process.ExitCode);
+                  }
+                  return 0;
+              }
+          }
+          '@ | Set-Content -LiteralPath $checkFile -Encoding utf8
+          & $compiler /nologo /codepage:65001 /target:exe /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$exe" $setupFile $checkFile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <startup>
+              <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2"/>
+            </startup>
+            <runtime>
+              <AppContextSwitchOverrides value="Switch.System.IO.BlockLongPaths=false;Switch.System.IO.UseLegacyPathHandling=false"/>
+            </runtime>
+          </configuration>
+          '@ | Set-Content -LiteralPath ($exe + '.config') -Encoding utf8
+          & $exe $root
+          exit $LASTEXITCODE
+
