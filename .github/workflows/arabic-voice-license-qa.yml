@@ -1,0 +1,344 @@
+name: Arabic voice licensing candidate QA
+on:
+  push:
+    branches: [codex/mac-linux-app-qa]
+    paths: ['.github/workflows/arabic-voice-license-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safari-dock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare actual site with temporary test observations
+        shell: bash
+        run: |
+          unzip -o mac-linux-qa-source.zip
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {installSafariCpuRenderer} from './safari-cpu-render.mjs';
+          const client='public/client.mjs';
+          writeFileSync(client,readFileSync(client,'utf8')+`
+          let qaReported=false;
+          let qaLogin=false;
+          setInterval(()=>{
+            const demo=document.querySelector('[data-action="demo"]');
+            if(demo&&!qaLogin){qaLogin=true;demo.click();return;}
+            const standalone=inWebApp();
+            const heading=document.querySelector('h1')?.textContent;
+            const studio=document.querySelector('[href^="/local-studio"]');
+            if(!qaReported&&((!standalone&&heading==='Install the web app'&&!studio)||(standalone&&studio))){
+              qaReported=true;
+              fetch('/health?qa='+(standalone?'standalone':'tab-blocked'),{cache:'no-store'}).then(()=>{
+                if(standalone)studio.click();
+              });
+            }
+          },750);
+          `);
+          const studio='web-app/qa-studio/index.html';
+          let html=readFileSync(studio,'utf8');
+          html=html.replace('runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{','runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{');
+          const patch=(from,to)=>{if(html.split(from).length!==2)throw Error('Expected one renderer anchor: '+from);html=html.replace(from,to)};
+          patch('https://huggingface.co/vadimbelsky/arabic-emirati-female-piper/resolve/cfe173969620e40be65b5dd8ed4d97d55a864325/arabic-emirati-female-model.onnx','https://huggingface.co/rhasspy/piper-voices/resolve/613b6e5ad36ddca4e70e171957291483dc244d9f/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx');
+          patch("const voiceGiftCache='aim-voice-gift-v1'","const voiceGiftCache='aim-voice-gift-clartts-evaluation-v1'");
+          const trackCheck=`
+          async function previewMp4Tracks(blob){
+            const bytes=new Uint8Array(await blob.arrayBuffer());
+            const view=new DataView(bytes.buffer);
+            const textAt=(i)=>String.fromCharCode(...bytes.slice(i,i+4));
+            const typesFound=new Set();
+            function walk(start,end,depth){
+              if(depth>8)return;
+              for(let pos=start;pos+8<=end;){
+                let size=view.getUint32(pos);const kind=textAt(pos+4);let header=8;
+                if(size===1){if(pos+16>end)return;const large=view.getBigUint64(pos+8);if(large>BigInt(Number.MAX_SAFE_INTEGER))return;size=Number(large);header=16;}
+                if(size===0)size=end-pos;
+                if(size<header||pos+size>end)return;
+                if(kind==='hdlr'&&pos+header+12<=pos+size)typesFound.add(textAt(pos+header+8));
+                if(['moov','trak','mdia'].includes(kind))walk(pos+header,pos+size,depth+1);
+                pos+=size;
+              }
+            }
+            walk(0,bytes.length,0);
+            return [...typesFound].sort();
+          }
+          `;
+          patch('function confirmPreviewPlayback(blob,expectedDuration,signal){',trackCheck+'\nfunction confirmPreviewPlayback(blob,expectedDuration,signal){');
+          patch('  for(const mimeType of types){',"  const safari=/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent);\n  for(const mimeType of (safari?types.flatMap(type=>[type,type]):types)){");
+          patch('      await confirmPreviewPlayback(blob,duration,signal);',"      if(blob.type.startsWith('video/mp4')){const found=await previewMp4Tracks(blob);await qaReport('encoded-tracks',{mimeType,found,bytes:blob.size});if(!found.includes('vide')||!found.includes('soun'))throw Error('offlineRenderFailed')}\n      await confirmPreviewPlayback(blob,duration,signal);");
+          patch("    }catch(error){if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');", "    }catch(error){await qaReport('encode-attempt-failed',{mimeType,message:error.message});if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');");
+          html=installSafariCpuRenderer(html);
+          const end=html.lastIndexOf('</script>');
+          if(end<0)throw Error('Missing studio script');
+          html=html.slice(0,end)+`
+          const qaReport=async (label,data)=>fetch('/health?qa='+encodeURIComponent(label+':'+JSON.stringify(data)),{cache:'no-store'});
+          const qaCheck=(condition,message)=>{if(!condition)throw Error(message)};
+          async function qaPrepare(){
+            try{
+              await installVoiceGift((done,total)=>{void qaReport('download',{done,total})});
+              const setup=await testVoiceGift();
+              await qaReport('voices',setup);
+              qaCheck(setup.missing===0&&!setup.failed.length&&!setup.interrupted,'Four voice setup failed');
+              qaCheck(voiceGiftFiles.length===14,'Safari gift encoder files missing');
+              const cachedEncoder=await readSafariEncoderAssets();
+              await qaReport('encoder-cache',{files:voiceGiftFiles.length,js:cachedEncoder[0].byteLength,wasm:cachedEncoder[1].byteLength});
+              const trigger=document.createElement('button');
+              trigger.textContent='Start Safari render verification';
+              trigger.style.cssText='position:fixed;left:20px;top:20px;z-index:99999;padding:20px;background:white;color:black';
+              document.body.append(trigger);
+              trigger.addEventListener('click',async event=>{
+                if(!event.isTrusted)return;
+                trigger.disabled=true;
+                try{
+                  renderAudio??=new AudioContext();
+                  const unlocking=renderAudio.resume();
+                  await Promise.race([unlocking,new Promise((_,reject)=>setTimeout(()=>reject(Error("Safari audio unlock timed out")),5000))]);
+                  const cases=[{"lang":"ar","title":"الأرض والشمس","mode":"aes1","targetSeconds":20,"scenes":[{"template":"diagram","title":"ضوء الشمس","visual":"ضوء الشمس","items":["الأرض","الشمس"],"narration":"تدور الأرض حول الشمس."},{"template":"timeline","title":"الفصول","visual":"الفصول","items":["الربيع","الصيف"],"narration":"تتغير الفصول خلال السنة."}]}];
+                  for(const mode of modes){qaCheck(requestedSeconds(mode.seconds,mode)===mode.seconds,'Mode maximum rejected');let rejected=false;try{requestedSeconds(mode.seconds+1,mode)}catch(error){rejected=true}qaCheck(rejected,'Above-mode duration accepted');}
+                  await qaReport('duration-boundaries',modes.map(mode=>mode.seconds));
+                  for(const project of cases){const mode=modes.find(item=>item.id===project.mode);qaCheck(requestedSeconds(project.targetSeconds,mode)===project.targetSeconds,'Valid duration rejected');await qaMovie(project,project.lang+project.targetSeconds);}
+                  await qaReport('all-rendered',true);
+                }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+              },{once:true});
+              trigger.focus();
+              await qaReport('render-ready',{focused:document.activeElement===trigger});
+            }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+          }
+          async function qaMovie(project,name){
+            await qaReport('render-start',name);
+            let voice;
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),1200000);
+            let blob;
+            try{blob=await recordPreviewVideo(project,controller.signal,()=>{},value=>{voice=value})}
+            finally{clearTimeout(timer)}
+            qaCheck(voice==='neural','Render did not use downloaded neural voice');
+            qaCheck(blob.size>10000&&blob.type.startsWith('video/mp4'),'Expected playable MP4: '+blob.type);
+            const transfer=await fetch('/__qa_video?name='+name,{method:'POST',body:blob});
+            qaCheck(transfer.ok,'Test artifact write failed');
+            const video=document.createElement('video');
+            video.controls=true;video.playsInline=true;video.muted=true;
+            video.style.cssText='position:fixed;left:20px;top:90px;width:480px;height:270px;z-index:99999;background:black';
+            document.body.append(video);
+            const url=URL.createObjectURL(blob);
+            function waitEvent(event,ms){return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Timed out: '+event)),ms);video.addEventListener(event,()=>{clearTimeout(timeout);resolve()},{once:true});video.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Video error'))},{once:true})})}
+            try{
+              const metadata=waitEvent('loadedmetadata',15000);
+              video.src=url;await metadata;
+              await qaReport('tracks',{name,width:video.videoWidth,height:video.videoHeight,audioTracks:video.audioTracks?.length??null});
+              qaCheck(video.videoWidth>0&&video.videoHeight>0,'MP4 has no visual frames');
+              qaCheck(Math.abs(video.duration-project.targetSeconds)<.75,'Unexpected duration '+video.duration);
+              const ended=waitEvent('ended',Math.ceil((video.duration+15)*1000));
+              await video.play();await ended;
+              qaCheck(video.ended&&video.currentTime>=video.duration-.25,'Playback did not reach end');
+              let seeked=waitEvent('seeked',10000);video.currentTime=2;await seeked;
+              qaCheck(Math.abs(video.currentTime-2)<.25,'Backward seek failed');
+              seeked=waitEvent('seeked',10000);video.currentTime=project.targetSeconds-.5;await seeked;
+              qaCheck(Math.abs(video.currentTime-(project.targetSeconds-.5))<.25,'Forward seek failed');
+              await qaReport('movie',{name,duration:video.duration,bytes:blob.size,type:blob.type,voice,ended:true,seek:video.currentTime});
+            }finally{video.remove();URL.revokeObjectURL(url)}
+          }
+          const qaTimer=setInterval(()=>{
+            if((matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)&&document.querySelector('#gift-required')){
+              clearInterval(qaTimer);
+              fetch('/health?qa=studio-gift',{cache:'no-store'});
+              qaPrepare();
+            }
+          },500);
+          `+html.slice(end);
+          writeFileSync(studio,html);
+          const csp='web-app.mjs';
+          const src=readFileSync(csp,'utf8');
+          writeFileSync(csp,src.replace("connect-src https://","connect-src "+String.fromCharCode(92)+"'self"+String.fromCharCode(92)+"' https://").replace("script-src ","script-src "+String.fromCharCode(92)+"'self"+String.fromCharCode(92)+"' "));
+          JS
+          cat > safari-qa.mjs <<'JS'
+          import {makeApp} from './server.mjs';
+          import {mkdtempSync,writeFileSync,readFileSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join,resolve} from 'node:path';
+          const base='http://127.0.0.1:43218';
+          const tmp=mkdtempSync(join(tmpdir(),'aim-safari-'));
+          const zip=join(tmp,'fixture.zip');
+          writeFileSync(zip,'test only');
+          const app=makeApp({PUBLIC_ORIGIN:base,DATA_DIR:tmp,DEMO_ENABLED:'1',WINDOWS_PILOT_ZIP:zip,WEB_STUDIO_DIR:resolve('web-app/qa-studio')});
+          const handlers=app.server.listeners('request');
+          app.server.removeAllListeners('request');
+          app.server.on('request',async(req,res)=>{
+            const url=new URL(req.url,base);
+            if(req.method==='POST'&&url.pathname==='/__qa_video'&&['ar20'].includes(url.searchParams.get('name'))){
+              const chunks=[];let count=0;
+              for await(const chunk of req){count+=chunk.length;if(count>100000000){res.writeHead(413);res.end();return;}chunks.push(chunk)}
+              writeFileSync(url.searchParams.get('name')+'.mp4',Buffer.concat(chunks));res.writeHead(200);res.end('ok');return;
+            }
+            for(const handler of handlers)handler.call(app.server,req,res);
+          });
+          app.server.prependListener('request',req=>{
+            const url=new URL(req.url,base);
+            if(url.pathname==='/health'&&url.searchParams.has('qa'))console.log('QA:'+url.searchParams.get('qa'));
+            if(url.pathname==='/local-studio')console.log('QA:studio-request');
+          });
+          app.server.listen(43218,'127.0.0.1',()=>console.log('READY'));
+          JS
+          node --check public/client.mjs
+          node --check web-app.mjs
+      - name: Install via Safari UI and open OS-installed app
+        shell: bash
+        run: |
+          set -euo pipefail
+          node safari-qa.mjs > safari-qa.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat safari-qa.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:43218/health; then break; fi
+            sleep 1
+          done
+          sw_vers
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist
+          open -a Safari http://127.0.0.1:43218/
+          for i in {1..45}; do
+            if grep -q 'QA:tab-blocked' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:tab-blocked' safari-qa.log
+          echo 'Verified: ordinary Safari tab blocks studio access.'
+          mkdir -p "$HOME/Applications"
+          find "$HOME/Applications" -maxdepth 1 -name '*.app' -print | sort > before-apps.txt
+          osascript <<'APPLESCRIPT'
+          tell application "Safari" to activate
+          delay 2
+          tell application "System Events"
+            tell process "Safari"
+              set frontmost to true
+              set fileMenu to menu 1 of menu bar item "File" of menu bar 1
+              log (name of every menu item of fileMenu)
+              set dockItem to missing value
+              repeat with m in menu items of fileMenu
+                try
+                  if (name of m) starts with "Add to Dock" then
+                    set dockItem to m
+                    exit repeat
+                  end if
+                end try
+              end repeat
+              if dockItem is missing value then error "Safari File menu has no Add to Dock item."
+              if not (enabled of dockItem) then error "Safari Add to Dock is disabled."
+              click dockItem
+              repeat 20 times
+                delay 1
+                if exists button "Add" of sheet 1 of window 1 then
+                  click button "Add" of sheet 1 of window 1
+                  return "Clicked Add in Safari sheet"
+                else if exists button "Add" of window 1 then
+                  click button "Add" of window 1
+                  return "Clicked Add in Safari window"
+                end if
+              end repeat
+              error "Safari Add confirmation not found."
+            end tell
+          end tell
+          APPLESCRIPT
+          for i in {1..30}; do
+            find "$HOME/Applications" -maxdepth 1 -name '*.app' -print | sort > after-apps.txt
+            comm -13 before-apps.txt after-apps.txt > installed-apps.txt
+            if [[ -s installed-apps.txt ]]; then break; fi
+            sleep 1
+          done
+          cat installed-apps.txt
+          test "$(wc -l < installed-apps.txt | tr -d ' ')" = 1
+          app="$(cat installed-apps.txt)"
+          test -f "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist"
+          # Safari creates the app bundle asynchronously. Wait for LaunchServices to finish.
+          opened=false
+          for i in {1..30}; do
+            if open "$app"; then opened=true; break; fi
+            sleep 2
+          done
+          if [[ "$opened" != true ]]; then
+            echo 'Safari app bundle could not be launched after 60 seconds.'
+            ls -la "$app/Contents" "$app/Contents/MacOS" || true
+            /usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist" || true
+            exit 1
+          fi
+          for i in {1..60}; do
+            if grep -q 'QA:studio-gift' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:standalone' safari-qa.log
+          grep -q 'QA:studio-request' safari-qa.log
+          grep -q 'QA:studio-gift' safari-qa.log
+          echo 'PASS: Safari native Add to Dock installed a real app, launched standalone and opened the required gift screen.'
+          for i in {1..480}; do
+            if grep -q 'QA:failure:' safari-qa.log; then exit 1; fi
+            if grep -q 'QA:render-ready:' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:render-ready:' safari-qa.log
+          grep -Fq 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' safari-qa.log
+          open "$app"
+          sleep 1
+          osascript -e 'tell application "System Events" to key code 36'
+          sleep 3
+          if ! grep -q 'QA:render-start:' safari-qa.log; then
+            osascript -e 'tell application "System Events" to key code 49'
+          fi
+          for i in {1..2700}; do
+            if grep -q 'QA:failure:' safari-qa.log; then exit 1; fi
+            if grep -q 'QA:all-rendered:true' safari-qa.log; then break; fi
+            sleep 1
+          done
+          grep -q 'QA:all-rendered:true' safari-qa.log
+          cat > verify-media.swift <<'SWIFT'
+          import Foundation
+          import AVFoundation
+          import CoreMedia
+          import AudioToolbox
+          func require(_ condition: Bool, _ reason: String) {
+            if !condition { fputs("FAIL: "+reason+"\n", stderr); exit(1) }
+          }
+          for name in ["ar20"] {
+            let asset=AVURLAsset(url: URL(fileURLWithPath: name+".mp4"))
+            let videos=try await asset.loadTracks(withMediaType:.video)
+            let audios=try await asset.loadTracks(withMediaType:.audio)
+            print("Tracks for "+name+": video "+String(videos.count)+", audio "+String(audios.count))
+            require(!videos.isEmpty && !audios.isEmpty, name+" missing audio or video track")
+            let duration=CMTimeGetSeconds(try await asset.load(.duration))
+            require(abs(duration-20) < 0.75, name+" incorrect duration")
+            let reader=try AVAssetReader(asset:asset)
+            let output=AVAssetReaderTrackOutput(track:audios[0],outputSettings:[AVFormatIDKey:kAudioFormatLinearPCM,AVLinearPCMBitDepthKey:16,AVLinearPCMIsFloatKey:false,AVLinearPCMIsBigEndianKey:false,AVLinearPCMIsNonInterleaved:false])
+            require(reader.canAdd(output),name+" cannot decode audio")
+            reader.add(output)
+            require(reader.startReading(),name+" decoder did not start")
+            var count=0, sum=0.0, peak=0.0
+            while let sample=output.copyNextSampleBuffer() {
+              guard let block=CMSampleBufferGetDataBuffer(sample) else { continue }
+              let n=CMBlockBufferGetDataLength(block)
+              if n<2 { continue }
+              let bytesToCopy=(n/2)*2
+              var values=[Int16](repeating:0,count:n/2)
+              let result=values.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block,atOffset:0,dataLength:bytesToCopy,destination:bytes.baseAddress!)
+              }
+              require(result == kCMBlockBufferNoErr,name+" could not read decoded samples")
+              for value in values { let amp=Double(value)/32768.0; sum+=amp*amp; peak=max(peak,abs(amp)); count+=1 }
+            }
+            require(reader.status == .completed && count>10000,name+" incomplete audio decoding")
+            let db=10*log10(sum/Double(count))
+            require(db.isFinite && db > -45 && peak>0.01,name+" silent audio")
+            print("PASS: "+name+" MP4, duration "+String(duration)+", audio samples "+String(count)+", RMS dBFS "+String(db)+", peak "+String(peak))
+          }
+          SWIFT
+          swift verify-media.swift
+          echo 'PASS: alternative ClArTTS Arabic neural voice 20-second MP4 played fully, sought both directions and contained non-silent decoded audio.'
+
