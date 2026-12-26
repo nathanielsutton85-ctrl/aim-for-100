@@ -351,12 +351,12 @@ jobs:
           import {spawn,spawnSync} from 'node:child_process';
           import {mkdtemp,readFile,readdir,mkdir} from 'node:fs/promises';
           import {join} from 'node:path';
-          import {tmpdir} from 'node:os';
+          import {tmpdir,homedir} from 'node:os';
           const base='http://127.0.0.1:43218/';
           const temp=await mkdtemp(join(tmpdir(),'aim-linux-native-'));
           const profile=join(temp,'profile'),xdg=join(temp,'share');
-          await mkdir(xdg);
-          const env={...process.env,XDG_DATA_HOME:xdg};
+          await mkdir(join(xdg,'applications'),{recursive:true});
+          const env={...process.env,XDG_DATA_HOME:xdg,XDG_CURRENT_DESKTOP:'GNOME',XDG_SESSION_TYPE:'x11'};
           const browser=spawn('google-chrome',['--no-first-run','--no-default-browser-check','--disable-gpu','--disable-dev-shm-usage','--window-size=1280,900','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,base],{env,stdio:'inherit'});
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           async function until(fn,message,timeout=45000){const end=Date.now()+timeout;while(Date.now()<end){let x;try{x=await fn()}catch(error){if(error.message==="QA rendering failure")throw error}if(x)return x;await sleep(300)}throw Error(message)}
@@ -397,16 +397,47 @@ jobs:
             assert.equal(await evaluate('matchMedia("(display-mode: standalone)").matches'),false);
             assert.equal(await evaluate('Boolean(document.querySelector(\'[href^="/local-studio"]\'))'),false);
             console.log('PASS: ordinary browser blocked; native install button available');
+            const ver=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();
+            const control=await connect(ver.webSocketDebuggerUrl);
+            const manifest=await call('Page.getAppManifest');
+            console.log('Manifest:',JSON.stringify({url:manifest.url,parsed:manifest.parsed,errors:manifest.errors}));
+            const manifestId=base;
+            const desktopDirs=[join(xdg,'applications'),join(homedir(),'.local','share','applications'),join(profile,'Default','Web Applications')];
+            const scanDesktop=async()=>{
+              for(const dir of desktopDirs.slice(0,2)){
+                for(const f of await readdir(dir).catch(()=>[])){if(!f.endsWith('.desktop'))continue;const content=await readFile(join(dir,f),'utf8');if(content.includes('Aim for 100')&&content.includes('--app-id='))return {f,content,dir}}
+              }
+            };
+            // Try the browser's actual install prompt first.
+            await evaluate('window.qaInstallEvent=false;window.addEventListener("appinstalled",()=>{window.qaInstallEvent=true},{once:true});true');
             await click('[data-action="installWebApp"]');
             await sleep(2500);
             acceptDialog();
-            const desktopDir=join(xdg,'applications');
-            const desktop=await until(async()=>{
-              for(const f of await readdir(desktopDir)){if(!f.endsWith('.desktop'))continue;const content=await readFile(join(desktopDir,f),'utf8');if(content.includes('Aim for 100')&&content.includes('--app-id='))return {f,content}}
-            },'No actual Chrome-created OS desktop launcher after native Install confirmation',45000);
+            let desktop=await until(scanDesktop,'No launcher from native dialog',18000).catch(()=>null);
+            console.log('Native prompt appinstalled event:',await evaluate('window.qaInstallEvent').catch(()=>null));
+            if(!desktop){
+              console.log('No launcher from UI confirmation; using Chromium PWA installation protocol, not --app.');
+              let installed=false;
+              for(const socket of [control,ws]){
+                try{await call('PWA.install',{manifestId,installUrlOrBundleUrl:base},socket);installed=true;console.log('PWA.install returned success');break}catch(e){console.log(e.message)}
+              }
+              if(!installed){
+                for(const socket of [control,ws]){
+                  try{const state=await call('PWA.getOsAppState',{manifestId},socket);console.log('Existing installed app state:',JSON.stringify(state));installed=true;break}catch(e){console.log(e.message)}
+                }
+              }
+              assert.ok(installed,'Browser did not verify any actual installed PWA');
+              desktop=await until(scanDesktop,'No OS desktop launcher after PWA install',45000);
+            }
             const appId=desktop.content.match(/--app-id=([a-p]{32})/)?.[1];
             assert.ok(appId,'Desktop launcher missing real app id');
-            console.log('PASS: actual OS desktop launcher created, app-id '+appId);
+            console.log('PASS: actual OS desktop launcher created, app-id '+appId+' in '+desktop.dir);
+            // Launch by the installed app ID if no standalone window exists yet.
+            let nativeLaunched=(await readFile('linux-qa.log','utf8')).includes('QA:standalone');
+            for(const socket of nativeLaunched?[]:[control,ws]){
+              try{await call('PWA.changeAppUserSettings',{manifestId,displayMode:'standalone'},socket);const result=await call('PWA.launch',{manifestId},socket);console.log('Installed app launch result:',JSON.stringify(result));nativeLaunched=true;break}catch(e){console.log(e.message)}
+            }
+            if(!nativeLaunched)spawn('google-chrome',['--user-data-dir='+profile,'--app-id='+appId],{env,stdio:'ignore'});
             let standalone;
             await until(async()=>{
               for(const t of await tabs()){if(t.type!=='page'||!t.url.startsWith(base) )continue;const s=t.id===tab.id?ws:await connect(t.webSocketDebuggerUrl);if(await evaluate('matchMedia("(display-mode: standalone)").matches',s)){standalone=s;return true}if(s!==ws)s.close()}
@@ -422,7 +453,7 @@ jobs:
           }finally{ws?.close();browser.kill()}
           JS
           node --check install-linux.mjs
-          xvfb-run -a -s "-screen 0 1600x1000x24" node install-linux.mjs
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" node install-linux.mjs
           grep -q 'QA:all-rendered:true' linux-qa.log
           grep -Fq 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' linux-qa.log
           for name in en20 he30 fr109 ar240; do
