@@ -1,0 +1,436 @@
+name: Installed Linux browser app QA
+on:
+  push:
+    branches: [codex/mac-linux-app-qa]
+    paths: ['.github/workflows/linux-installed-app-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare actual site with temporary test observations
+        shell: bash
+        run: |
+          unzip -o mac-linux-qa-source.zip
+          cat > native-mp4-candidate.mjs <<'NATIVE_CODEC_SOURCE'
+          // Isolated native-codec experiment. Original MP4 container writer; no codec
+          // implementation, downloaded encoder, package, or server-side media processing.
+          const U8=(...v)=>Uint8Array.from(v);
+          const Z=n=>new Uint8Array(n);
+          const cat=(...parts)=>{const out=Z(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length}return out};
+          const num=(n,size)=>{if(!Number.isInteger(n)||n<0||n>=2**(8*size))throw Error('MP4 integer out of bounds');const b=Z(size);for(let i=size-1;i>=0;i--){b[i]=n%256;n=Math.floor(n/256)}return b};
+          const u16=n=>num(n,2),u32=n=>num(n,4),str=s=>U8(...Array.from(s,ch=>ch.charCodeAt(0)));
+          const box=(type,...parts)=>{const content=cat(...parts);return cat(u32(content.length+8),str(type),content)};
+          const full=(type,flags,...parts)=>box(type,Z(1),num(flags,3),...parts);
+          const matrix=cat(u32(65536),u32(0),u32(0),u32(0),u32(65536),u32(0),u32(0),u32(0),u32(1073741824));
+          const dref=()=>box('dinf',full('dref',0,u32(1),full('url ',1)));
+          const desc=(tag,data)=>{if(data.length>=128)throw Error('Descriptor too large');return cat(U8(tag,0x80,0x80,0x80,data.length),data)};
+          // Safari may expose the full MPEG-4 ES descriptor rather than the raw ASC.
+          export function normalizeAacConfig(config){
+            if(config?.[0]===0x11&&config[1]===0x88)return config;
+            const read=(at,limit)=>{if(at>=limit)throw Error('Missing AAC descriptor');const tag=config[at++];let n=0,done=false;for(let i=0;i<4;i++){if(at>=limit)throw Error('Truncated AAC descriptor');const b=config[at++];n=n*128+(b&127);if(!(b&128)){done=true;break}}if(!done||at+n>limit)throw Error('Invalid AAC descriptor length');return {tag,start:at,end:at+n}};
+            const es=read(0,config.length);if(es.tag!==3||es.end!==config.length||es.end-es.start<3)throw Error('Unsupported AAC configuration');
+            const flags=config[es.start+2];let at=es.start+3;if(flags&128)at+=2;if(flags&64){if(at>=es.end)throw Error('Invalid AAC URL');at+=1+config[at]}if(flags&32)at+=2;
+            const dc=read(at,es.end);if(dc.tag!==4||dc.end-dc.start<13||config[dc.start]!==0x40)throw Error('Invalid AAC decoder descriptor');
+            const asc=read(dc.start+13,dc.end);if(asc.tag!==5||asc.end-asc.start<2||config[asc.start]!==0x11||config[asc.start+1]!==0x88)throw Error('Unexpected AAC format: expected 48 kHz mono AAC-LC');
+            return config.slice(asc.start,asc.end);
+          }
+          function audioEntry(rate,config){
+            config=normalizeAacConfig(config);
+            const es=desc(3,cat(u16(2),U8(0),desc(4,cat(U8(0x40,0x15,0,16,0),u32(128000),u32(128000),desc(5,config))),desc(6,U8(2))));
+            return box('mp4a',Z(6),u16(1),Z(8),u16(1),u16(16),Z(4),u32(rate*65536),full('esds',0,es));
+          }
+          function videoEntry(width,height,config){
+            return box('avc1',Z(6),u16(1),Z(16),u16(width),u16(height),u32(72*65536),u32(72*65536),Z(4),u16(1),Z(32),u16(24),u16(65535),box('avcC',config));
+          }
+          function timeTable(samples){const runs=[];for(const s of samples){const last=runs.at(-1);if(last?.duration===s.duration)last.count++;else runs.push({count:1,duration:s.duration})}return full('stts',0,u32(runs.length),...runs.map(r=>cat(u32(r.count),u32(r.duration))));}
+          function track(id,samples,config,offset,scale,width,height){
+            const video=id===1, length=samples.reduce((n,s)=>n+s.duration,0),ms=Math.round(length*1000/scale);
+            const tkhd=full('tkhd',7,Z(8),u32(id),Z(4),u32(ms),Z(8),Z(4),u16(video?0:256),Z(2),matrix,u32(width*65536),u32(height*65536));
+            const mdhd=full('mdhd',0,Z(8),u32(scale),u32(length),u16(0x55c4),Z(2));
+            const hdlr=full('hdlr',0,Z(4),str(video?'vide':'soun'),Z(12),str(video?'Video\0':'Audio\0'));
+            const media=video?full('vmhd',1,Z(8)):full('smhd',0,Z(4));
+            const entry=video?videoEntry(width,height,config):audioEntry(scale,config);
+            const keys=samples.flatMap((s,i)=>s.key?[i+1]:[]);
+            const stbl=box('stbl',full('stsd',0,u32(1),entry),timeTable(samples),full('stsc',0,u32(1),u32(1),u32(samples.length),u32(1)),full('stsz',0,u32(0),u32(samples.length),...samples.map(s=>u32(s.data.length))),full('stco',0,u32(1),u32(offset)),...(video?[full('stss',0,u32(keys.length),...keys.map(u32))]:[]));
+            return {duration:ms,bytes:box('trak',tkhd,box('mdia',mdhd,hdlr,box('minf',media,dref(),stbl)))};
+          }
+          export function muxNativeMp4({video,audio,videoConfig,audioConfig,width,height,sampleRate}){
+            if(!video.length||!audio.length||!video[0].key||!(videoConfig?.length>=7)||videoConfig[0]!==1||!(audioConfig?.length>=2))throw Error('Incomplete native encoder output');
+            for(const samples of [video,audio])for(const s of samples)if(!s.data?.length||!Number.isInteger(s.duration)||s.duration<=0)throw Error('Invalid native sample');
+            const ftyp=box('ftyp',str('isom'),u32(512),str('isomiso2avc1mp41'));
+            const videoBytes=video.reduce((n,s)=>n+s.data.length,0),audioBytes=audio.reduce((n,s)=>n+s.data.length,0);
+            if(videoBytes+audioBytes>256*1024*1024)throw Error('Native MP4 memory limit');
+            // Keep mdat samples in one chunk per track; browser playback can seek using stco/stsz/stts.
+            const v=track(1,video,videoConfig,ftyp.length+8,1000000,width,height);
+            const a=track(2,audio,audioConfig,ftyp.length+8+videoBytes,sampleRate,0,0);
+            const mvhd=full('mvhd',0,Z(8),u32(1000),u32(Math.max(v.duration,a.duration)),u32(65536),u16(256),Z(10),matrix,Z(24),u32(3));
+            const moov=box('moov',mvhd,v.bytes,a.bytes);
+            return new Blob([ftyp,u32(8+videoBytes+audioBytes),str('mdat'),...video.map(s=>s.data),...audio.map(s=>s.data),moov],{type:'video/mp4'});
+          }
+          
+          export async function nativeCodecSupport(width,height,fps){
+            if(typeof VideoEncoder!=='function'||typeof AudioEncoder!=='function'||typeof VideoFrame!=='function'||typeof AudioData!=='function')throw Error('Native WebCodecs video/audio encoder unavailable');
+            const video={codec:'avc1.42001f',width,height,framerate:fps,bitrate:1800000,latencyMode:'realtime',avc:{format:'avc'}};
+            const audio={codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:1,bitrate:128000};
+            const [v,a]=await Promise.all([VideoEncoder.isConfigSupported(video),AudioEncoder.isConfigSupported(audio)]);
+            if(!v.supported||!a.supported)throw Error('Native H.264/AAC not supported on this device');
+            return {video,audio};
+          }
+          export async function renderNativeCodecCandidate(project,signal,onProgress,canvas,ctx,narration,pages,duration){
+            const fps=videoFps,total=Math.ceil(duration*fps),{video:vc,audio:ac}=await nativeCodecSupport(canvas.width,canvas.height,fps);
+            const video=[],audio=[];let videoConfig,audioConfig,failure,stored=0,ve,ae;
+            const bytes=c=>{const data=Z(c.byteLength);c.copyTo(data);stored+=data.length;if(stored>256*1024*1024)throw Error('Native codec memory limit');return data};
+            const configuration=d=>d?new Uint8Array(d instanceof ArrayBuffer?d:d.buffer,d.byteOffset||0,d.byteLength).slice():undefined;
+            const capture=(list,c,m,videoTrack)=>{try{const d=configuration(m?.decoderConfig?.description);if(d){const old=videoTrack?videoConfig:audioConfig;if(old&&(old.length!==d.length||old.some((x,i)=>x!==d[i])))throw Error('Encoder reconfigured during render');if(videoTrack)videoConfig=d;else audioConfig=d;}if(list.length&&c.timestamp<=list.at(-1).timestamp)throw Error('Reordered native encoder samples');list.push({data:bytes(c),timestamp:c.timestamp,duration:c.duration,key:c.type==='key'});}catch(e){failure=e}};
+            const check=()=>{if(signal.aborted)throw Error('cancelled');if(failure)throw failure};
+            const pause=()=>new Promise(r=>setTimeout(r,10));
+            const drain=async encoder=>{const end=Date.now()+30000;while(encoder.encodeQueueSize>6){check();if(Date.now()>end)throw Error('Native encoder queue timed out');await pause()}};
+            const abort=()=>{try{ve?.close()}catch{}try{ae?.close()}catch{}};
+            signal.addEventListener('abort',abort,{once:true});
+            canvas.style.cssText='position:fixed;right:0;bottom:0;width:320px;height:180px;pointer-events:none;z-index:99998';canvas.setAttribute('aria-hidden','true');document.body.append(canvas);
+            try{
+              ve=new VideoEncoder({output:(c,m)=>capture(video,c,m,true),error:e=>{failure=e}});
+              ae=new AudioEncoder({output:(c,m)=>capture(audio,c,m,false),error:e=>{failure=e}});
+              ve.configure(vc);ae.configure(ac);
+              for(let i=0;i<total;i++){check();await drain(ve);const elapsed=i/fps,page=pages.find(p=>p.end>elapsed)||pages.at(-1);drawPreviewFrame(ctx,project,page,elapsed,duration);
+                const image=ctx.getImageData(0,0,canvas.width,canvas.height);if(sampleSafariPixels(image.data)<3)throw Error('Native encoder received a blank canvas');
+                const stamp=Math.round(i*1000000/fps),next=Math.round(Math.min(duration,(i+1)/fps)*1000000),frame=new VideoFrame(image.data,{format:'RGBA',codedWidth:canvas.width,codedHeight:canvas.height,timestamp:stamp,duration:next-stamp});
+                try{ve.encode(frame,{keyFrame:i%(2*fps)===0})}finally{frame.close()}
+                if(i%fps===0){onProgress(30+Math.round(45*i/total),null);await pause()}
+              }
+              const input=narration.getChannelData(0),count=Math.round(duration*ac.sampleRate);
+              for(let at=0;at<count;at+=1024){check();await drain(ae);const size=Math.min(1024,count-at),samples=new Float32Array(size);for(let i=0;i<size;i++){const src=(at+i)*narration.sampleRate/ac.sampleRate,lo=Math.floor(src),fraction=src-lo;samples[i]=(input[lo]||0)*(1-fraction)+(input[lo+1]||0)*fraction}const data=new AudioData({format:'f32-planar',sampleRate:ac.sampleRate,numberOfFrames:size,numberOfChannels:1,timestamp:Math.round(at*1000000/ac.sampleRate),data:samples});try{ae.encode(data)}finally{data.close()}}
+              onProgress(78,null);
+              let timer;try{await Promise.race([Promise.all([ve.flush(),ae.flush()]),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Native encoder flush timed out')),60000)})])}finally{clearTimeout(timer)}
+              check();if(video.length!==total||!audio.length)throw Error('Native encoder did not produce all frames');
+              for(let i=0;i<video.length;i++){const expected=Math.round(i*1000000/fps);if(Math.abs(video[i].timestamp-expected)>2)throw Error('Unexpected video timestamp');video[i].duration=Math.round(Math.min(duration,(i+1)/fps)*1000000)-expected;}
+              for(let i=0;i<audio.length;i++){const d=i+1<audio.length?audio[i+1].timestamp-audio[i].timestamp:audio[i].duration||1024*1000000/ac.sampleRate;audio[i].duration=Math.round(d*ac.sampleRate/1000000);if(audio[i].duration<1||audio[i].duration>2048)throw Error('Unexpected AAC packet duration')}
+              const actual=audio.reduce((n,s)=>n+s.duration,0)/ac.sampleRate;if(Math.abs(actual-duration)>.15)throw Error('Native audio duration mismatch');
+              await qaReport('native-aac-config',{audioConfig:Array.from(audioConfig||[]),packets:audio.length,first:audio[0].duration,last:audio.at(-1).duration});
+              const blob=muxNativeMp4({video,audio,videoConfig,audioConfig,width:canvas.width,height:canvas.height,sampleRate:ac.sampleRate});
+              const audioCheck=new (window.AudioContext||window.webkitAudioContext)();try{const decoded=await audioCheck.decodeAudioData(await blob.arrayBuffer());if(Math.abs(decoded.duration-duration)>.2)throw Error('Native MP4 audio decode duration mismatch');const decodedSamples=decoded.getChannelData(0);let peak=0;for(let i=0;i<decodedSamples.length;i++)peak=Math.max(peak,Math.abs(decodedSamples[i]));if(peak<.005)throw Error('Native MP4 decoded audio is silent');}finally{await audioCheck.close()}
+              const tracks=await previewMp4Tracks(blob);if(!tracks.includes('vide')||!tracks.includes('soun'))throw Error('Native encoder missing tracks');await confirmPreviewPlayback(blob,duration,signal);return blob;
+            }finally{signal.removeEventListener('abort',abort);abort();canvas.remove()}
+          }
+          NATIVE_CODEC_SOURCE
+          cat > native-codec-build.mjs <<'NATIVE_CODEC_BUILD'
+          import {readFileSync} from 'node:fs';
+          import {mkdir,readFile,writeFile} from 'node:fs/promises';
+          import {join,resolve} from 'node:path';
+          import {fileURLToPath} from 'node:url';
+          import assert from 'node:assert/strict';
+          export function installNativeCodecCandidate(html){
+            const replace=(from,to)=>{assert.equal(html.split(from).length,2,'Expected one native integration anchor: '+from);html=html.replace(from,()=>to)};
+            const start=html.indexOf('const SAFARI_ENCODER_BASE='),end=html.indexOf('const voiceGiftFiles=[',start);
+            assert.ok(start>=0&&end>start&&html.slice(start,end).includes('async function renderSafariMp4('));
+            const source=readFileSync(new URL('./native-mp4-candidate.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
+            html=html.slice(0,start)+`function safariRendererNeeded(){return /Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent)}\nfunction sampleSafariPixels(pixels){const colors=new Set();for(let i=0;i<pixels.length;i+=388){colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);if(colors.size>=8)break}return colors.size}\n${source}\n`+html.slice(end);
+            replace('  ...safariEncoderFiles,','');
+            replace('  if(safariRendererNeeded()){try{await readSafariEncoderAssets();}catch{return {missing:0,failed:[],interrupted:true};}}','  if(safariRendererNeeded()){try{await nativeCodecSupport(960,540,videoFps);}catch{return {missing:0,failed:[],interrupted:true};}}');
+            replace('if(safari)return renderSafariMp4(project,signal,onProgress,canvas,ctx,narration,pages,duration);','if(safari)return renderNativeCodecCandidate(project,signal,onProgress,canvas,ctx,narration,pages,duration);');
+            const details=html.split('\n').filter(l=>l.includes('const downloadExplanation=safariRendererNeeded()?'));
+            assert.equal(details.length,1);
+            replace(details[0],'  const downloadExplanation=originalDownloadExplanation;');
+            replace("const voiceGiftCache='aim-voice-gift-v1'","const voiceGiftCache='aim-native-codec-evaluation-v1'");
+            assert.ok(!html.includes('@ffmpeg/core@')&&!html.includes('readSafariEncoderAssets')&&!html.includes('renderSafariMp4('));
+            return html;
+          }
+          if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+            const [source,dest]=process.argv.slice(2);
+            assert.ok(source&&dest&&resolve(source)!==resolve(dest)&&resolve(dest).endsWith('aim-native-codec-qa'),'Use separate aim-native-codec-qa directory');
+            const html=installNativeCodecCandidate(await readFile(join(source,'index.html'),'utf8'));
+            const privacy=await readFile(join(source,'voice-privacy.html'),'utf8');
+            const credits=privacy.replace(/<li>Safari only[^\n]*<\/li>/,'<li>Safari evaluation only: this build uses the existing browser-provided H.264/AAC encoder and an original MP4 container writer. No FFmpeg core is downloaded. This does not establish patent clearance.</li>').replace(/<details><summary>FFmpeg[^]*?<\/details>/,'');
+            assert.ok(credits.includes('Safari evaluation only')&&!credits.includes('FFmpeg - GNU GPL version 2 license text'));
+            await mkdir(dest,{recursive:true});await writeFile(join(dest,'index.html'),html);await writeFile(join(dest,'voice-privacy.html'),credits);
+            console.log('Built isolated native-codec candidate, no downloaded Safari encoder.');
+          }
+          NATIVE_CODEC_BUILD
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {installSafariCpuRenderer} from './safari-cpu-render.mjs';
+          import {installNativeCodecCandidate} from './native-codec-build.mjs';
+          const client='public/client.mjs';
+          writeFileSync(client,readFileSync(client,'utf8')+`
+          let qaReported=false;
+          let qaLogin=false;
+          setInterval(()=>{
+            const demo=document.querySelector('[data-action="demo"]');
+            if(demo&&!qaLogin){qaLogin=true;demo.click();return;}
+            const standalone=inWebApp();
+            const heading=document.querySelector('h1')?.textContent;
+            const studio=document.querySelector('[href^="/local-studio"]');
+            if(!qaReported&&((!standalone&&heading==='Install the web app'&&!studio)||(standalone&&studio))){
+              qaReported=true;
+              fetch('/health?qa='+(standalone?'standalone':'tab-blocked'),{cache:'no-store'}).then(()=>{
+                if(standalone)studio.click();
+              });
+            }
+          },750);
+          `);
+          const studio='web-app/qa-studio/index.html';
+          let html=readFileSync(studio,'utf8');
+          html=html.replace('runVoiceTasks(tasks,AbortSignal.timeout(30000),()=>{},result=>{','runVoiceTasks(tasks,AbortSignal.timeout(90000),()=>{},result=>{');
+          const patch=(from,to)=>{if(html.split(from).length!==2)throw Error('Expected one renderer anchor: '+from);html=html.replace(from,to)};
+          patch('https://huggingface.co/vadimbelsky/arabic-emirati-female-piper/resolve/cfe173969620e40be65b5dd8ed4d97d55a864325/arabic-emirati-female-model.onnx','https://huggingface.co/rhasspy/piper-voices/resolve/613b6e5ad36ddca4e70e171957291483dc244d9f/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx');
+
+          const trackCheck=`
+          async function previewMp4Tracks(blob){
+            const bytes=new Uint8Array(await blob.arrayBuffer());
+            const view=new DataView(bytes.buffer);
+            const textAt=(i)=>String.fromCharCode(...bytes.slice(i,i+4));
+            const typesFound=new Set();
+            function walk(start,end,depth){
+              if(depth>8)return;
+              for(let pos=start;pos+8<=end;){
+                let size=view.getUint32(pos);const kind=textAt(pos+4);let header=8;
+                if(size===1){if(pos+16>end)return;const large=view.getBigUint64(pos+8);if(large>BigInt(Number.MAX_SAFE_INTEGER))return;size=Number(large);header=16;}
+                if(size===0)size=end-pos;
+                if(size<header||pos+size>end)return;
+                if(kind==='hdlr'&&pos+header+12<=pos+size)typesFound.add(textAt(pos+header+8));
+                if(['moov','trak','mdia'].includes(kind))walk(pos+header,pos+size,depth+1);
+                pos+=size;
+              }
+            }
+            walk(0,bytes.length,0);
+            return [...typesFound].sort();
+          }
+          `;
+          patch('function confirmPreviewPlayback(blob,expectedDuration,signal){',trackCheck+'\nfunction confirmPreviewPlayback(blob,expectedDuration,signal){');
+          patch('  for(const mimeType of types){',"  const safari=/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg\\//.test(navigator.userAgent);\n  for(const mimeType of (safari?types.flatMap(type=>[type,type]):types)){");
+          patch('      await confirmPreviewPlayback(blob,duration,signal);',"      if(blob.type.startsWith('video/mp4')){const found=await previewMp4Tracks(blob);await qaReport('encoded-tracks',{mimeType,found,bytes:blob.size});if(!found.includes('vide')||!found.includes('soun'))throw Error('offlineRenderFailed')}\n      await confirmPreviewPlayback(blob,duration,signal);");
+          patch("    }catch(error){if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');", "    }catch(error){await qaReport('encode-attempt-failed',{mimeType,message:error.message});if(signal.aborted)throw error;}\n  }\n  throw Error('offlineRenderFailed');");
+          html=installNativeCodecCandidate(installSafariCpuRenderer(html));
+          const end=html.lastIndexOf('</script>');
+          if(end<0)throw Error('Missing studio script');
+          html=html.slice(0,end)+`
+          const qaReport=async (label,data)=>fetch('/health?qa='+encodeURIComponent(label+':'+JSON.stringify(data)),{cache:'no-store'});
+          const qaCheck=(condition,message)=>{if(!condition)throw Error(message)};
+          async function qaPrepare(){
+            try{
+              const nativeSupport={renderer:'Chromium MediaRecorder',safari:false};
+              await qaReport('native-codecs',nativeSupport);
+              await installVoiceGift((done,total)=>{void qaReport('download',{done,total})});
+              const setup=await testVoiceGift();
+              await qaReport('voices',setup);
+              qaCheck(setup.missing===0&&!setup.failed.length&&!setup.interrupted,'Four voice setup failed');
+              qaCheck(voiceGiftFiles.length===12&&voiceGiftFiles.every(url=>!url.includes('ffmpeg')),'Unexpected codec binary in gift');
+              await qaReport('native-gift',{files:voiceGiftFiles.length,downloadedCodec:false});
+              const trigger=document.createElement('button');
+              trigger.textContent='Start installed Linux render verification';
+              trigger.style.cssText='position:fixed;left:20px;top:20px;z-index:99999;padding:20px;background:white;color:black';
+              document.body.append(trigger);
+              trigger.addEventListener('click',async event=>{
+                if(!event.isTrusted)return;
+                trigger.disabled=true;
+                try{
+                  renderAudio??=new AudioContext();
+                  const unlocking=renderAudio.resume();
+                  await Promise.race([unlocking,new Promise((_,reject)=>setTimeout(()=>reject(Error("Safari audio unlock timed out")),5000))]);
+                  const cases=[{"lang":"en","title":"Earth and its seasons","mode":"aes1","targetSeconds":20,"scenes":[{"template":"diagram","title":"Sunlight","visual":"Sunlight","items":["Earth","Sun"],"narration":"Earth travels around the Sun."},{"template":"timeline","title":"The year","visual":"The year","items":["Spring","Summer"],"narration":"The seasons change as Earth travels."}]},{"lang":"he","title":"כדור הארץ ועונות השנה","mode":"agrentum1","targetSeconds":30,"scenes":[{"template":"diagram","title":"השמש","visual":"השמש","items":["כדור הארץ","השמש"],"narration":"כדור הארץ מקיף את השמש במשך שנה."},{"template":"timeline","title":"עונות השנה","visual":"עונות השנה","items":["אביב","קיץ"],"narration":"נטיית כדור הארץ גורמת לשינויים בעונות השנה."}]},{"lang":"fr","title":"Le système solaire","mode":"aurum2","targetSeconds":109,"scenes":[{"template":"diagram","title":"Les planètes","visual":"Les planètes","items":["Les planètes","Le Soleil"],"narration":"Le Soleil est une étoile au centre de notre système solaire. Les huit planètes tournent autour de lui, chacune sur sa propre trajectoire."},{"template":"timeline","title":"La gravité","visual":"La gravité","items":["La gravité","Le Soleil"],"narration":"La gravité attire les planètes vers le Soleil. En même temps, elles avancent sur leur trajectoire. Ces deux effets produisent une orbite."},{"template":"comparison","title":"La Terre","visual":"La Terre","items":["La Terre","Le Soleil"],"narration":"La Terre tourne sur elle-même en environ vingt-quatre heures. Cette rotation explique pourquoi le jour et la nuit alternent."},{"template":"worked","title":"Une année","visual":"Une année","items":["Une année","Le Soleil"],"narration":"La Terre effectue une révolution autour du Soleil en environ trois cent soixante-cinq jours. Cette durée correspond à une année."},{"template":"diagram","title":"Les saisons","visual":"Les saisons","items":["Les saisons","Le Soleil"],"narration":"L’axe de rotation de la Terre est incliné. Lorsque notre hémisphère reçoit davantage de lumière directe, les journées s’allongent et les températures augmentent."},{"template":"timeline","title":"Les deux hémisphères","visual":"Les deux hémisphères","items":["Les deux hémisphères","Le Soleil"],"narration":"Lorsque le nord connaît l’été, le sud connaît l’hiver. Ce phénomène dépend surtout de l’inclinaison terrestre, et non de la distance au Soleil."},{"template":"comparison","title":"À retenir","visual":"À retenir","items":["À retenir","Le Soleil"],"narration":"La rotation produit le jour et la nuit. La révolution définit l’année, et l’inclinaison de la Terre explique les saisons."}]},{"lang":"ar","title":"المجموعة الشمسية","mode":"aurum4","targetSeconds":240,"scenes":[{"template":"diagram","title":"المجموعة الشمسية","visual":"المجموعة الشمسية","items":["المجموعة الشمسية","الشمس"],"narration":"تتكون المجموعة الشمسية من الشمس والكواكب والأقمار وأجسام صغيرة كثيرة. تدور الأرض حول الشمس مع سبعة كواكب أخرى، وتختلف هذه الكواكب في أحجامها وتركيبها."},{"template":"timeline","title":"الشمس","visual":"الشمس","items":["الشمس","الشمس"],"narration":"الشمس نجم كبير يطلق الضوء والحرارة. تصل طاقتها إلى الأرض فتساعد على نمو النباتات، وتؤثر في الطقس، وتوفر الضوء الذي نراه خلال النهار."},{"template":"comparison","title":"الجاذبية","visual":"الجاذبية","items":["الجاذبية","الشمس"],"narration":"تجذب جاذبية الشمس الكواكب نحوها، ولكن الكواكب تتحرك أيضاً إلى الأمام. يجتمع تأثير الحركة والجاذبية لتتبع الكواكب مسارات منحنية تسمى المدارات حول الشمس."},{"template":"worked","title":"عطارد","visual":"عطارد","items":["عطارد","الشمس"],"narration":"عطارد هو أقرب كوكب إلى الشمس. سطحه صخري وفيه حفر كثيرة. ليس له غلاف جوي كثيف يحافظ على درجة حرارته، لذلك تتغير الحرارة كثيراً."},{"template":"diagram","title":"الزهرة","visual":"الزهرة","items":["الزهرة","الشمس"],"narration":"الزهرة هو ثاني كوكب من حيث القرب من الشمس. غلافه الجوي الكثيف يحبس الحرارة، ولهذا يكون سطحه أكثر سخونة من سطح عطارد في المتوسط."},{"template":"timeline","title":"الأرض","visual":"الأرض","items":["الأرض","الشمس"],"narration":"الأرض كوكب صخري توجد على سطحه مياه سائلة بكثرة. تدور حول نفسها مرة تقريباً كل يوم، وتستغرق رحلتها حول الشمس نحو سنة كاملة."},{"template":"comparison","title":"الفصول","visual":"الفصول","items":["الفصول","الشمس"],"narration":"يميل محور الأرض أثناء دورانها حول الشمس. عندما يتجه نصف الكرة الشمالي نحو الشمس، يحصل على ضوء مباشر أكثر وتطول الأيام، فيحل فصل الصيف هناك."},{"template":"worked","title":"المريخ","visual":"المريخ","items":["المريخ","الشمس"],"narration":"المريخ كوكب صخري أصغر من الأرض. يبدو محمراً بسبب أكاسيد الحديد في تربته. ترسل المركبات الفضائية لدراسة سطحه والبحث عن آثار المياه القديمة."},{"template":"diagram","title":"المشتري","visual":"المشتري","items":["المشتري","الشمس"],"narration":"المشتري أكبر كواكب المجموعة الشمسية. يتكون أساساً من الهيدروجين والهيليوم، وله غلاف جوي واسع وعواصف قوية وأقمار كثيرة تدور حوله في مدارات مختلفة."},{"template":"timeline","title":"زحل","visual":"زحل","items":["زحل","الشمس"],"narration":"زحل كوكب عملاق مشهور بحلقاته الواسعة. تتكون الحلقات من قطع كثيرة من الجليد والصخور، وهي تدور حول الكوكب وليست قرصاً صلباً واحداً."},{"template":"comparison","title":"أورانوس ونبتون","visual":"أورانوس ونبتون","items":["أورانوس ونبتون","الشمس"],"narration":"أورانوس ونبتون عملاقان جليديان بعيدان عن الشمس. يتميزان بدرجات حرارة منخفضة وغلاف جوي كثيف، وتحتاج المركبات الفضائية إلى وقت طويل للوصول إليهما."},{"template":"worked","title":"خلاصة الدرس","visual":"خلاصة الدرس","items":["خلاصة الدرس","الشمس"],"narration":"نعرف الآن أن الشمس نجم وأن الكواكب تدور حولها بسبب الجاذبية وحركتها. تختلف الكواكب الصخرية عن الكواكب العملاقة، وتساعدنا المقارنة على فهم المجموعة الشمسية."}]}];
+                  for(const mode of modes){qaCheck(requestedSeconds(mode.seconds,mode)===mode.seconds,'Mode maximum rejected');let rejected=false;try{requestedSeconds(mode.seconds+1,mode)}catch(error){rejected=true}qaCheck(rejected,'Above-mode duration accepted');}
+                  await qaReport('duration-boundaries',modes.map(mode=>mode.seconds));
+                  for(const project of cases){const mode=modes.find(item=>item.id===project.mode);qaCheck(requestedSeconds(project.targetSeconds,mode)===project.targetSeconds,'Valid duration rejected');await qaMovie(project,project.lang+project.targetSeconds);}
+                  await qaReport('all-rendered',true);
+                }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+              },{once:true});
+              trigger.focus();
+              await qaReport('render-ready',{focused:document.activeElement===trigger});
+            }catch(error){await qaReport('failure',{message:error.message,stack:error.stack})}
+          }
+          async function qaMovie(project,name){
+            await qaReport('render-start',name);
+            let voice;
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),1200000);
+            let blob;
+            try{blob=await recordPreviewVideo(project,controller.signal,()=>{},value=>{voice=value})}
+            finally{clearTimeout(timer)}
+            qaCheck(voice==='neural','Render did not use downloaded neural voice');
+            qaCheck(blob.size>10000&&blob.type.startsWith('video/mp4'),'Expected playable MP4: '+blob.type);
+            const transfer=await fetch('/__qa_video?name='+name,{method:'POST',body:blob});
+            qaCheck(transfer.ok,'Test artifact write failed');
+            const video=document.createElement('video');
+            video.controls=true;video.playsInline=true;video.muted=true;
+            video.style.cssText='position:fixed;left:20px;top:90px;width:480px;height:270px;z-index:99999;background:black';
+            document.body.append(video);
+            const url=URL.createObjectURL(blob);
+            function waitEvent(event,ms){return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Timed out: '+event)),ms);video.addEventListener(event,()=>{clearTimeout(timeout);resolve()},{once:true});video.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Video error'))},{once:true})})}
+            try{
+              const metadata=waitEvent('loadedmetadata',15000);
+              video.src=url;await metadata;
+              await qaReport('tracks',{name,width:video.videoWidth,height:video.videoHeight,audioTracks:video.audioTracks?.length??null});
+              qaCheck(video.videoWidth>0&&video.videoHeight>0,'MP4 has no visual frames');
+              qaCheck(Math.abs(video.duration-project.targetSeconds)<.75,'Unexpected duration '+video.duration);
+              const ended=waitEvent('ended',Math.ceil((video.duration+15)*1000));
+              await video.play();await ended;
+              qaCheck(video.ended&&video.currentTime>=video.duration-.25,'Playback did not reach end');
+              let seeked=waitEvent('seeked',10000);video.currentTime=2;await seeked;
+              qaCheck(Math.abs(video.currentTime-2)<.25,'Backward seek failed');
+              seeked=waitEvent('seeked',10000);video.currentTime=project.targetSeconds-.5;await seeked;
+              qaCheck(Math.abs(video.currentTime-(project.targetSeconds-.5))<.25,'Forward seek failed');
+              await qaReport('movie',{name,duration:video.duration,bytes:blob.size,type:blob.type,voice,ended:true,seek:video.currentTime});
+            }finally{video.remove();URL.revokeObjectURL(url)}
+          }
+          const qaTimer=setInterval(()=>{
+            if((matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)&&document.querySelector('#gift-required')){
+              clearInterval(qaTimer);
+              fetch('/health?qa=studio-gift',{cache:'no-store'});
+              qaPrepare();
+            }
+          },500);
+          `+html.slice(end);
+          writeFileSync(studio,html);
+          const csp='web-app.mjs';
+          const src=readFileSync(csp,'utf8');
+          writeFileSync(csp,src.replace("connect-src https://","connect-src "+String.fromCharCode(92)+"'self"+String.fromCharCode(92)+"' https://").replace("script-src ","script-src "+String.fromCharCode(92)+"'self"+String.fromCharCode(92)+"' "));
+          JS
+          cat > safari-qa.mjs <<'JS'
+          import {makeApp} from './server.mjs';
+          import {mkdtempSync,writeFileSync,readFileSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join,resolve} from 'node:path';
+          const base='http://127.0.0.1:43218';
+          const tmp=mkdtempSync(join(tmpdir(),'aim-safari-'));
+          const zip=join(tmp,'fixture.zip');
+          writeFileSync(zip,'test only');
+          const app=makeApp({PUBLIC_ORIGIN:base,DATA_DIR:tmp,DEMO_ENABLED:'1',WINDOWS_PILOT_ZIP:zip,WEB_STUDIO_DIR:resolve('web-app/qa-studio')});
+          const handlers=app.server.listeners('request');
+          app.server.removeAllListeners('request');
+          app.server.on('request',async(req,res)=>{
+            const url=new URL(req.url,base);
+            if(req.method==='POST'&&url.pathname==='/__qa_video'&&['en20','he30','fr109','ar240'].includes(url.searchParams.get('name'))){
+              const chunks=[];let count=0;
+              for await(const chunk of req){count+=chunk.length;if(count>100000000){res.writeHead(413);res.end();return;}chunks.push(chunk)}
+              writeFileSync(url.searchParams.get('name')+'.mp4',Buffer.concat(chunks));res.writeHead(200);res.end('ok');return;
+            }
+            for(const handler of handlers)handler.call(app.server,req,res);
+          });
+          app.server.prependListener('request',req=>{
+            const url=new URL(req.url,base);
+            if(url.pathname==='/health'&&url.searchParams.has('qa'))console.log('QA:'+url.searchParams.get('qa'));
+            if(url.pathname==='/local-studio')console.log('QA:studio-request');
+          });
+          app.server.listen(43218,'127.0.0.1',()=>console.log('READY'));
+          JS
+          node --check public/client.mjs
+          node --check web-app.mjs
+      - name: Native Chromium install, standalone launch, render and decode
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          command -v ffmpeg
+          command -v ffprobe
+          command -v xvfb-run
+          google-chrome --version
+          ffmpeg -version | head -n 1
+          node safari-qa.mjs > linux-qa.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat linux-qa.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:43218/health; then break; fi
+            sleep 1
+          done
+          cat > install-linux.mjs <<'JS'
+          import assert from 'node:assert/strict';
+          import {spawn,spawnSync} from 'node:child_process';
+          import {mkdtemp,readFile,readdir,mkdir} from 'node:fs/promises';
+          import {join} from 'node:path';
+          import {tmpdir} from 'node:os';
+          const base='http://127.0.0.1:43218/';
+          const temp=await mkdtemp(join(tmpdir(),'aim-linux-native-'));
+          const profile=join(temp,'profile'),xdg=join(temp,'share');
+          await mkdir(xdg);
+          const env={...process.env,XDG_DATA_HOME:xdg};
+          const browser=spawn('google-chrome',['--no-first-run','--no-default-browser-check','--disable-gpu','--disable-dev-shm-usage','--window-size=1280,900','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,base],{env,stdio:'inherit'});
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          async function until(fn,message,timeout=45000){const end=Date.now()+timeout;while(Date.now()<end){let x;try{x=await fn()}catch(error){if(error.message==="QA rendering failure")throw error}if(x)return x;await sleep(300)}throw Error(message)}
+          let ws,port,next=0;const pending=new Map();
+          async function connect(url){
+            const socket=new WebSocket(url);
+            await new Promise((res,rej)=>{socket.addEventListener('open',res,{once:true});socket.addEventListener('error',rej,{once:true})});
+            socket.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id)}});
+            return socket;
+          }
+          async function call(method,params={},socket=ws){return new Promise((res,rej)=>{const id=++next;const timer=setTimeout(()=>{pending.delete(id);rej(Error(method+' timed out'))},15000);pending.set(id,m=>{clearTimeout(timer);m.error?rej(Error(method+': '+m.error.message)):res(m.result)});socket.send(JSON.stringify({id,method,params}))})}
+          async function evaluate(expression,socket=ws){const x=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},socket);if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value}
+          const tabs=async()=>await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+          async function click(selector){const p=await evaluate('(()=>{const b=document.querySelector('+JSON.stringify(selector)+');if(!b)return null;b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');assert.ok(p,'Missing '+selector);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+          function acceptDialog(){const x=spawnSync('python3',['-c',`import ctypes,ctypes.util
+          X=ctypes.CDLL(ctypes.util.find_library('X11'))
+          T=ctypes.CDLL(ctypes.util.find_library('Xtst'))
+          X.XOpenDisplay.restype=ctypes.c_void_p
+          d=X.XOpenDisplay(None)
+          assert d
+          X.XStringToKeysym.argtypes=[ctypes.c_char_p]
+          X.XStringToKeysym.restype=ctypes.c_ulong
+          X.XKeysymToKeycode.argtypes=[ctypes.c_void_p,ctypes.c_ulong]
+          X.XKeysymToKeycode.restype=ctypes.c_uint
+          T.XTestFakeKeyEvent.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_int,ctypes.c_ulong]
+          X.XFlush.argtypes=[ctypes.c_void_p]
+          k=X.XKeysymToKeycode(d,X.XStringToKeysym(b'Return'))
+          assert k
+          T.XTestFakeKeyEvent(d,k,1,0);T.XTestFakeKeyEvent(d,k,0,0);X.XFlush(d)`],{encoding:'utf8'});assert.equal(x.status,0,x.stderr)}
+          try{
+            const metadata=await until(()=>readFile(join(profile,'DevToolsActivePort'),'utf8'),'Chrome debugger missing');
+            port=metadata.split(/\s/u)[0];
+            const tab=await until(async()=> (await tabs()).find(t=>t.type==='page'&&t.url.startsWith(base)),'Chrome starting tab missing');
+            ws=await connect(tab.webSocketDebuggerUrl);
+            await call('Page.enable');
+            await call('Page.bringToFront');
+            await until(()=>evaluate('document.querySelector("h1")?.textContent==="Install the web app" && !!document.querySelector(\'[data-action="installWebApp"]\')'),'Install button was not offered in ordinary browser');
+            assert.equal(await evaluate('matchMedia("(display-mode: standalone)").matches'),false);
+            assert.equal(await evaluate('Boolean(document.querySelector(\'[href^="/local-studio"]\'))'),false);
+            console.log('PASS: ordinary browser blocked; native install button available');
+            await click('[data-action="installWebApp"]');
+            await sleep(2500);
+            acceptDialog();
+            const desktopDir=join(xdg,'applications');
+            const desktop=await until(async()=>{
+              for(const f of await readdir(desktopDir)){if(!f.endsWith('.desktop'))continue;const content=await readFile(join(desktopDir,f),'utf8');if(content.includes('Aim for 100')&&content.includes('--app-id='))return {f,content}}
+            },'No actual Chrome-created OS desktop launcher after native Install confirmation',45000);
+            const appId=desktop.content.match(/--app-id=([a-p]{32})/)?.[1];
+            assert.ok(appId,'Desktop launcher missing real app id');
+            console.log('PASS: actual OS desktop launcher created, app-id '+appId);
+            let standalone;
+            await until(async()=>{
+              for(const t of await tabs()){if(t.type!=='page'||!t.url.startsWith(base) )continue;const s=t.id===tab.id?ws:await connect(t.webSocketDebuggerUrl);if(await evaluate('matchMedia("(display-mode: standalone)").matches',s)){standalone=s;return true}if(s!==ws)s.close()}
+            },'Installed Chrome app did not launch standalone',45000);
+            if(ws!==standalone)ws.close();ws=standalone;
+            await call('Page.bringToFront');
+            console.log('PASS: installed Chrome PWA launched in genuine standalone mode');
+            await until(()=>evaluate('Boolean([...document.querySelectorAll("button")].find(b=>b.textContent==="Start installed Linux render verification"))'),'Voice setup or render readiness failed',600000);
+            const p=await evaluate('(()=>{const b=[...document.querySelectorAll("button")].find(b=>b.textContent==="Start installed Linux render verification");const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()');
+            for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1});
+            await until(async()=>{const log=await readFile('linux-qa.log','utf8');if(log.includes('QA:failure:')){console.log(log);throw Error('QA rendering failure')}return log.includes('QA:all-rendered:true')},'Four-language render/playback did not finish',2400000);
+            console.log('PASS: all 4 native Linux app MP4 exports and playback/seek checks');
+          }finally{ws?.close();browser.kill()}
+          JS
+          node --check install-linux.mjs
+          xvfb-run -a -s "-screen 0 1600x1000x24" node install-linux.mjs
+          grep -q 'QA:all-rendered:true' linux-qa.log
+          grep -Fq 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' linux-qa.log
+          for name in en20 he30 fr109 ar240; do
+            test -s "$name.mp4"
+            ffmpeg -nostdin -v error -xerror -i "$name.mp4" -map 0:v:0 -map 0:a:0 -f null -
+            ffprobe -v error -show_entries stream=codec_type,codec_name,duration:format=duration -of json "$name.mp4"
+            ffmpeg -nostdin -i "$name.mp4" -map 0:a:0 -af volumedetect -f null - 2> "$name.audio.log"
+            python3 - "$name.audio.log" <<'PY'
+          import sys,re
+          s=open(sys.argv[1]).read()
+          peak=re.search(r'max_volume:\s*(-?[\d.]+) dB',s)
+          assert peak and float(peak[1])>-45, 'Audio missing or silent'
+          print('PASS: complete FFmpeg decode and non-silent audio, peak',peak[1],'dB')
+          PY
+          done
