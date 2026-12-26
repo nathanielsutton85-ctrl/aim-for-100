@@ -337,6 +337,7 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
           command -v xvfb-run
+          sudo apt-get install -y --no-install-recommends openbox xdotool scrot tesseract-ocr tesseract-ocr-eng
           google-chrome --version
           ffmpeg -version | head -n 1
           node safari-qa.mjs > linux-qa.log 2>&1 &
@@ -371,21 +372,23 @@ jobs:
           async function evaluate(expression,socket=ws){const x=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},socket);if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value}
           const tabs=async()=>await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
           async function click(selector){const p=await evaluate('(()=>{const b=document.querySelector('+JSON.stringify(selector)+');if(!b)return null;b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');assert.ok(p,'Missing '+selector);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
-          function acceptDialog(){const x=spawnSync('python3',['-c',`import ctypes,ctypes.util
-          X=ctypes.CDLL(ctypes.util.find_library('X11'))
-          T=ctypes.CDLL(ctypes.util.find_library('Xtst'))
-          X.XOpenDisplay.restype=ctypes.c_void_p
-          d=X.XOpenDisplay(None)
-          assert d
-          X.XStringToKeysym.argtypes=[ctypes.c_char_p]
-          X.XStringToKeysym.restype=ctypes.c_ulong
-          X.XKeysymToKeycode.argtypes=[ctypes.c_void_p,ctypes.c_ulong]
-          X.XKeysymToKeycode.restype=ctypes.c_uint
-          T.XTestFakeKeyEvent.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_int,ctypes.c_ulong]
-          X.XFlush.argtypes=[ctypes.c_void_p]
-          k=X.XKeysymToKeycode(d,X.XStringToKeysym(b'Return'))
-          assert k
-          T.XTestFakeKeyEvent(d,k,1,0);T.XTestFakeKeyEvent(d,k,0,0);X.XFlush(d)`],{encoding:'utf8'});assert.equal(x.status,0,x.stderr)}
+          function acceptDialog(){
+            // Read the actual Chrome dialog in the ephemeral virtual desktop.
+            // Match the genuine Cancel/Install button row, never guess screen coordinates.
+            const png=join(temp,'install-dialog.png');
+            const snap=spawnSync('scrot',['-o',png],{encoding:'utf8'});
+            assert.equal(snap.status,0,snap.stderr);
+            const ocr=spawnSync('tesseract',[png,'stdout','--psm','11','tsv'],{encoding:'utf8'});
+            assert.equal(ocr.status,0,ocr.stderr);
+            const words=ocr.stdout.split(/\r?\n/).slice(1).map(row=>row.split('\t')).filter(v=>v.length>=12&&v[11].trim()).map(v=>({x:+v[6],y:+v[7],w:+v[8],h:+v[9],text:v[11].trim()}));
+            console.log('Native confirmation visible text:',words.map(w=>w.text).join(' ').slice(0,800));
+            const cancel=words.find(w=>/^cancel$/i.test(w.text));
+            const install=cancel&&words.filter(w=>/^install$/i.test(w.text)&&Math.abs((w.y+w.h/2)-(cancel.y+cancel.h/2))<20&&Math.abs(w.x-cancel.x)<320).sort((a,b)=>Math.abs(a.x-cancel.x)-Math.abs(b.x-cancel.x))[0];
+            assert.ok(install,'Native confirmation Cancel / Install button row not observed');
+            const click=spawnSync('xdotool',['mousemove',String(Math.round(install.x+install.w/2)),String(Math.round(install.y+install.h/2)),'click','1'],{encoding:'utf8'});
+            assert.equal(click.status,0,click.stderr);
+            console.log('Clicked observed native Install confirmation');
+          }
           try{
             const metadata=await until(()=>readFile(join(profile,'DevToolsActivePort'),'utf8'),'Chrome debugger missing');
             port=metadata.split(/\s/u)[0];
@@ -410,25 +413,16 @@ jobs:
             };
             // Try the browser's actual install prompt first.
             await evaluate('window.qaInstallEvent=false;window.addEventListener("appinstalled",()=>{window.qaInstallEvent=true},{once:true});true');
+            const active=spawnSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'});
+            console.log('Chrome windows:',active.stdout.trim());
+            const win=active.stdout.trim().split(/\s+/).filter(Boolean).at(-1);
+            if(win)spawnSync('xdotool',['windowactivate','--sync',win],{timeout:10000});
             await click('[data-action="installWebApp"]');
-            await sleep(2500);
+            await sleep(3000);
             acceptDialog();
-            let desktop=await until(scanDesktop,'No launcher from native dialog',18000).catch(()=>null);
+            let desktop=await until(scanDesktop,'No launcher from native dialog',45000).catch(()=>null);
             console.log('Native prompt appinstalled event:',await evaluate('window.qaInstallEvent').catch(()=>null));
-            if(!desktop){
-              console.log('No launcher from UI confirmation; using Chromium PWA installation protocol, not --app.');
-              let installed=false;
-              for(const socket of [control,ws]){
-                try{await call('PWA.install',{manifestId,installUrlOrBundleUrl:base},socket);installed=true;console.log('PWA.install returned success');break}catch(e){console.log(e.message)}
-              }
-              if(!installed){
-                for(const socket of [control,ws]){
-                  try{const state=await call('PWA.getOsAppState',{manifestId},socket);console.log('Existing installed app state:',JSON.stringify(state));installed=true;break}catch(e){console.log(e.message)}
-                }
-              }
-              assert.ok(installed,'Browser did not verify any actual installed PWA');
-              desktop=await until(scanDesktop,'No OS desktop launcher after PWA install',45000);
-            }
+            assert.ok(desktop,'No actual OS desktop launcher after observed native Install confirmation');
             const appId=desktop.content.match(/--app-id=([a-p]{32})/)?.[1];
             assert.ok(appId,'Desktop launcher missing real app id');
             console.log('PASS: actual OS desktop launcher created, app-id '+appId+' in '+desktop.dir);
@@ -453,7 +447,7 @@ jobs:
           }finally{ws?.close();browser.kill()}
           JS
           node --check install-linux.mjs
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" node install-linux.mjs
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" bash -c 'openbox >/tmp/aim-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; node install-linux.mjs'
           grep -q 'QA:all-rendered:true' linux-qa.log
           grep -Fq 'QA:voices:{"missing":0,"failed":[],"interrupted":false}' linux-qa.log
           for name in en20 he30 fr109 ar240; do
