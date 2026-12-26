@@ -339,6 +339,10 @@ jobs:
           command -v xvfb-run
           sudo apt-get install -y --no-install-recommends openbox xdotool scrot tesseract-ocr tesseract-ocr-eng
           google-chrome --version
+          # Only the disposable test VM: Chrome's own account sign-in bubble
+          # interfered with the native Install confirmation in the previous run.
+          sudo mkdir -p /etc/opt/chrome/policies/managed
+          printf '%s\n' '{"BrowserSignin":0,"SyncDisabled":true}' | sudo tee /etc/opt/chrome/policies/managed/aim-qa-only.json >/dev/null
           ffmpeg -version | head -n 1
           node safari-qa.mjs > linux-qa.log 2>&1 &
           server=$!
@@ -358,7 +362,7 @@ jobs:
           const profile=join(temp,'profile'),xdg=join(temp,'share');
           await mkdir(join(xdg,'applications'),{recursive:true});
           const env={...process.env,XDG_DATA_HOME:xdg,XDG_CURRENT_DESKTOP:'GNOME',XDG_SESSION_TYPE:'x11'};
-          const browser=spawn('google-chrome',['--no-first-run','--no-default-browser-check','--disable-gpu','--disable-dev-shm-usage','--window-size=1280,900','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,base],{env,stdio:'inherit'});
+          const browser=spawn('google-chrome',['--no-first-run','--no-default-browser-check','--disable-gpu','--disable-dev-shm-usage','--window-size=1280,900','--force-device-scale-factor=1.25','--remote-debugging-port=0','--autoplay-policy=no-user-gesture-required','--user-data-dir='+profile,base],{env,stdio:'inherit'});
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           async function until(fn,message,timeout=45000){const end=Date.now()+timeout;while(Date.now()<end){let x;try{x=await fn()}catch(error){if(error.message==="QA rendering failure")throw error}if(x)return x;await sleep(300)}throw Error(message)}
           let ws,port,next=0;const pending=new Map();
